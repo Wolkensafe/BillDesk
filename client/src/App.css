@@ -1,0 +1,8 @@
+/* BillDesk Application Styles - Supplementary */
+
+@media print {
+  @page {
+    margin: 15mm;
+    size: auto;
+  }
+}

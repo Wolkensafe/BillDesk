@@ -1,0 +1,22 @@
+{
+  "name": "billdesk-server",
+  "version": "1.0.0",
+  "description": "Backend API for BillDesk Invoice & Inventory Management",
+  "main": "src/index.js",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js",
+    "test:sheets": "node test-sheets.js",
+    "setup:tabs": "node setup-tabs.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "googleapis": "^144.0.0",
+    "nodemailer": "^10.0.13",
+    "puppeteer-core": "^25.12.0",
+    "uuid": "^11.1.0"
+  }
+}

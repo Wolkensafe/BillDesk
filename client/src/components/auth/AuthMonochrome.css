@@ -1,0 +1,848 @@
+/* ==========================================================================
+   MONOCHROMATIC ENTERPRISE AUTHENTICATION SYSTEM
+   Creative, Minimalist & High-Precision Monochromatic Styling
+   ========================================================================== */
+
+:root {
+  --mono-black: #09090b;
+  --mono-surface-0: #050507;
+  --mono-surface-1: #101014;
+  --mono-surface-2: #18181c;
+  --mono-surface-3: #222227;
+  --mono-border-subtle: rgba(255, 255, 255, 0.08);
+  --mono-border-medium: rgba(255, 255, 255, 0.16);
+  --mono-border-strong: rgba(255, 255, 255, 0.32);
+  --mono-text-pure: #ffffff;
+  --mono-text-muted: #94949e;
+  --mono-text-dim: #5c5c66;
+  --mono-accent: #ffffff;
+}
+
+/* Auth Page Fullscreen Canvas */
+.mono-auth-canvas {
+  min-height: 100vh;
+  width: 100%;
+  background-color: var(--mono-surface-0);
+  background-image: 
+    radial-gradient(circle at 15% 15%, rgba(255, 255, 255, 0.04) 0%, transparent 40%),
+    radial-gradient(circle at 85% 85%, rgba(255, 255, 255, 0.03) 0%, transparent 45%),
+    linear-gradient(to right, rgba(255, 255, 255, 0.02) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.02) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 36px 36px, 36px 36px;
+  color: var(--mono-text-pure);
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  overflow-x: hidden;
+  font-family: var(--font-sans, system-ui, -apple-system, sans-serif);
+}
+
+/* Canvas Header Nav Bar */
+.mono-auth-header {
+  height: 64px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 2rem;
+  border-bottom: 1px solid var(--mono-border-subtle);
+  background: rgba(5, 5, 7, 0.85);
+  backdrop-filter: blur(12px);
+  position: sticky;
+  top: 0;
+  z-index: 40;
+}
+
+.mono-brand-lockup {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.mono-emblem {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #000000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 900;
+  box-shadow: 0 2px 8px rgba(255, 255, 255, 0.15);
+  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.mono-brand-lockup:hover .mono-emblem {
+  transform: rotate(5deg) scale(1.05);
+}
+
+.mono-brand-name {
+  font-family: var(--font-heading, inherit);
+  font-size: 1.15rem;
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  color: #ffffff;
+}
+
+.mono-brand-badge {
+  font-size: 0.65rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--mono-text-dim);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--mono-border-subtle);
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-weight: 700;
+}
+
+.mono-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.mono-btn-ghost {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  border-radius: 8px;
+  font-size: 0.825rem;
+  font-weight: 600;
+  color: var(--mono-text-muted);
+  background: transparent;
+  border: 1px solid var(--mono-border-subtle);
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.mono-btn-ghost:hover {
+  color: #ffffff;
+  border-color: var(--mono-border-medium);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+/* Two-Column Monochromatic Layout */
+.mono-auth-body {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  max-width: 1360px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 2.5rem 2rem;
+  gap: 3rem;
+  align-items: center;
+}
+
+@media (max-width: 1024px) {
+  .mono-auth-body {
+    grid-template-columns: 1fr;
+    padding: 1.5rem 1rem;
+    gap: 2rem;
+  }
+}
+
+/* Left Pane: Creative Monochrome Architectural Showcase */
+.mono-showcase-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 2rem;
+  padding: 1rem 0;
+}
+
+@media (max-width: 1024px) {
+  .mono-showcase-pane {
+    display: none;
+  }
+}
+
+.mono-status-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--mono-border-subtle);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--mono-text-muted);
+  width: fit-content;
+}
+
+.mono-status-pip {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 0 8px #ffffff;
+  animation: monoPulse 2.4s infinite;
+}
+
+@keyframes monoPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.3; transform: scale(0.9); }
+}
+
+.mono-hero-headline {
+  font-family: var(--font-heading, inherit);
+  font-size: 2.75rem;
+  line-height: 1.12;
+  font-weight: 800;
+  letter-spacing: -0.04em;
+  color: #ffffff;
+  margin: 0;
+}
+
+.mono-hero-gradient-text {
+  background: linear-gradient(180deg, #ffffff 30%, #71717a 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.mono-hero-subtext {
+  font-size: 1.05rem;
+  line-height: 1.6;
+  color: var(--mono-text-muted);
+  max-width: 520px;
+  margin: 0;
+}
+
+/* Showcase Feature Grid */
+.mono-feature-deck {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 0.5rem;
+}
+
+.mono-feature-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 16px 18px;
+  border-radius: 12px;
+  background: rgba(16, 16, 20, 0.6);
+  border: 1px solid var(--mono-border-subtle);
+  transition: all 0.25s ease;
+}
+
+.mono-feature-card:hover {
+  background: rgba(24, 24, 28, 0.8);
+  border-color: var(--mono-border-medium);
+  transform: translateX(4px);
+}
+
+.mono-feature-icon-box {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--mono-border-subtle);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.mono-feature-title {
+  font-size: 0.925rem;
+  font-weight: 700;
+  color: #ffffff;
+  margin-bottom: 2px;
+}
+
+.mono-feature-desc {
+  font-size: 0.8rem;
+  color: var(--mono-text-muted);
+  line-height: 1.45;
+  margin: 0;
+}
+
+/* Metric Ticker */
+.mono-metric-ticker {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 16px;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--mono-border-subtle);
+}
+
+.mono-metric-val {
+  font-family: var(--font-heading, inherit);
+  font-size: 1.4rem;
+  font-weight: 800;
+  color: #ffffff;
+  letter-spacing: -0.02em;
+}
+
+.mono-metric-label {
+  font-size: 0.725rem;
+  color: var(--mono-text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-top: 2px;
+}
+
+/* ==========================================================================
+   Right Pane: Monochromatic Authentication Form Card
+   ========================================================================== */
+.mono-card-wrapper {
+  width: 100%;
+  max-width: 520px;
+  margin: 0 auto;
+}
+
+.mono-card {
+  background: var(--mono-surface-1);
+  border: 1px solid var(--mono-border-medium);
+  border-radius: 20px;
+  padding: 32px;
+  box-shadow: 
+    0 24px 48px -12px rgba(0, 0, 0, 0.7),
+    0 0 0 1px rgba(255, 255, 255, 0.04) inset;
+  position: relative;
+  overflow: hidden;
+}
+
+.mono-card::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.4), transparent);
+}
+
+/* Tab Segment Controller */
+.mono-tabs-pill {
+  display: flex;
+  background: var(--mono-surface-0);
+  border: 1px solid var(--mono-border-subtle);
+  border-radius: 12px;
+  padding: 4px;
+  margin-bottom: 24px;
+  gap: 4px;
+}
+
+.mono-tab-btn {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: var(--mono-text-muted);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.mono-tab-btn:hover {
+  color: #ffffff;
+}
+
+.mono-tab-btn.active {
+  background: #ffffff;
+  color: #000000;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+}
+
+/* Header Text in Card */
+.mono-card-header {
+  margin-bottom: 22px;
+}
+
+.mono-card-title {
+  font-family: var(--font-heading, inherit);
+  font-size: 1.45rem;
+  font-weight: 800;
+  color: #ffffff;
+  letter-spacing: -0.02em;
+  margin: 0 0 6px 0;
+}
+
+.mono-card-subtitle {
+  font-size: 0.85rem;
+  color: var(--mono-text-muted);
+  margin: 0;
+  line-height: 1.45;
+}
+
+/* Form Layout */
+.mono-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.mono-form-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mono-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.mono-label {
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #d4d4d8;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.mono-label-hint {
+  font-size: 0.725rem;
+  color: var(--mono-text-dim);
+}
+
+.mono-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.mono-input-icon {
+  position: absolute;
+  left: 14px;
+  color: var(--mono-text-dim);
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: color 0.15s ease;
+}
+
+.mono-input {
+  width: 100%;
+  background: var(--mono-surface-2);
+  border: 1px solid var(--mono-border-medium);
+  border-radius: 10px;
+  padding: 11px 14px 11px 42px;
+  font-size: 0.885rem;
+  color: #ffffff;
+  font-family: inherit;
+  transition: all 0.2s ease;
+}
+
+.mono-input.no-icon {
+  padding-left: 14px;
+}
+
+.mono-input:focus {
+  outline: none;
+  background: var(--mono-surface-3);
+  border-color: #ffffff;
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.12);
+}
+
+.mono-input:focus + .mono-input-icon,
+.mono-input-wrap:focus-within .mono-input-icon {
+  color: #ffffff;
+}
+
+.mono-input::placeholder {
+  color: var(--mono-text-dim);
+}
+
+/* Eye Password Toggle Button */
+.mono-eye-btn {
+  position: absolute;
+  right: 12px;
+  background: transparent;
+  border: none;
+  color: var(--mono-text-dim);
+  cursor: pointer;
+  padding: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: color 0.15s ease;
+}
+
+.mono-eye-btn:hover {
+  color: #ffffff;
+}
+
+/* ==========================================================================
+   Creative Monochromatic Logo Upload Component
+   ========================================================================== */
+.mono-logo-uploader {
+  border: 1.5px dashed var(--mono-border-medium);
+  border-radius: 12px;
+  padding: 14px;
+  background: rgba(24, 24, 28, 0.5);
+  transition: all 0.2s ease;
+  cursor: pointer;
+  position: relative;
+}
+
+.mono-logo-uploader:hover,
+.mono-logo-uploader.dragging {
+  border-color: #ffffff;
+  background: rgba(34, 34, 39, 0.7);
+}
+
+.mono-logo-empty-state {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.mono-logo-placeholder-avatar {
+  width: 48px;
+  height: 48px;
+  border-radius: 10px;
+  background: var(--mono-surface-3);
+  border: 1px solid var(--mono-border-subtle);
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  font-size: 1.1rem;
+  flex-shrink: 0;
+  text-transform: uppercase;
+}
+
+.mono-logo-upload-prompt {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+}
+
+.mono-logo-prompt-main {
+  font-size: 0.825rem;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.mono-logo-prompt-sub {
+  font-size: 0.725rem;
+  color: var(--mono-text-dim);
+}
+
+.mono-logo-preview-state {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.mono-logo-thumb-wrapper {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.mono-logo-thumb {
+  width: 52px;
+  height: 52px;
+  border-radius: 10px;
+  object-fit: contain;
+  background: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  padding: 4px;
+}
+
+.mono-logo-thumb-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mono-logo-thumb-name {
+  font-size: 0.825rem;
+  font-weight: 700;
+  color: #ffffff;
+  max-width: 180px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mono-logo-thumb-badge {
+  font-size: 0.7rem;
+  color: var(--mono-text-muted);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.mono-logo-remove-btn {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--mono-border-subtle);
+  color: #ffffff;
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: all 0.15s ease;
+}
+
+.mono-logo-remove-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: #ffffff;
+}
+
+/* Monochromatic Collapsible Accordion */
+.mono-accordion-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--mono-border-subtle);
+  color: var(--mono-text-muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.mono-accordion-header:hover {
+  color: #ffffff;
+  border-color: var(--mono-border-medium);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.mono-accordion-content {
+  padding: 12px 0 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  animation: monoFadeIn 0.2s ease-out;
+}
+
+@keyframes monoFadeIn {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* Monochromatic Primary Button */
+.mono-btn-primary {
+  width: 100%;
+  padding: 13px 20px;
+  border-radius: 10px;
+  background: #ffffff;
+  color: #000000;
+  font-size: 0.925rem;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  border: 1px solid #ffffff;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  box-shadow: 0 4px 14px rgba(255, 255, 255, 0.15);
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  margin-top: 4px;
+}
+
+.mono-btn-primary:hover:not(:disabled) {
+  background: #eaeaea;
+  transform: translateY(-1px);
+  box-shadow: 0 6px 20px rgba(255, 255, 255, 0.25);
+}
+
+.mono-btn-primary:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+.mono-btn-primary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  transform: none;
+}
+
+/* Secondary Button */
+.mono-btn-secondary {
+  width: 100%;
+  padding: 11px 18px;
+  border-radius: 10px;
+  background: var(--mono-surface-2);
+  color: #ffffff;
+  font-size: 0.875rem;
+  font-weight: 700;
+  border: 1px solid var(--mono-border-medium);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  transition: all 0.2s ease;
+}
+
+.mono-btn-secondary:hover {
+  background: var(--mono-surface-3);
+  border-color: #ffffff;
+}
+
+/* Monochromatic Alert Callouts */
+.mono-alert {
+  padding: 12px 14px;
+  border-radius: 10px;
+  font-size: 0.825rem;
+  line-height: 1.45;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.mono-alert.error {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  color: #ffffff;
+}
+
+.mono-alert.info {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--mono-border-subtle);
+  color: var(--mono-text-muted);
+}
+
+.mono-alert.success {
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid #ffffff;
+  color: #ffffff;
+}
+
+/* Monochromatic Helper Details Block */
+.mono-details-card {
+  background: var(--mono-surface-0);
+  border: 1px solid var(--mono-border-subtle);
+  border-radius: 10px;
+  padding: 14px 16px;
+  font-size: 0.825rem;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mono-details-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+}
+
+.mono-details-row:last-child {
+  border-bottom: none;
+}
+
+.mono-details-label {
+  color: var(--mono-text-dim);
+}
+
+.mono-details-value {
+  color: #ffffff;
+  font-weight: 600;
+  font-family: monospace;
+}
+
+/* Quick Test Preset Pill */
+.mono-preset-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px dashed var(--mono-border-subtle);
+  font-size: 0.75rem;
+  color: var(--mono-text-muted);
+  margin-top: 6px;
+}
+
+.mono-preset-btn {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--mono-border-subtle);
+  color: #ffffff;
+  padding: 3px 8px;
+  border-radius: 4px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.mono-preset-btn:hover {
+  background: #ffffff;
+  color: #000000;
+}
+
+/* Modal Variant of Monochromatic Card */
+.mono-modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.85);
+  backdrop-filter: blur(8px);
+  z-index: 1050;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+  animation: monoModalFadeIn 0.2s ease-out;
+}
+
+@keyframes monoModalFadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.mono-modal-container {
+  width: 100%;
+  max-width: 520px;
+  max-height: 90vh;
+  overflow-y: auto;
+  position: relative;
+}
+
+.mono-modal-close {
+  position: absolute;
+  top: 18px;
+  right: 18px;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--mono-border-subtle);
+  color: var(--mono-text-muted);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  z-index: 10;
+}
+
+.mono-modal-close:hover {
+  background: #ffffff;
+  color: #000000;
+}
