@@ -1,5 +1,4 @@
 const sheetService = require('./sheetService');
-const sheets = require('./sheets');
 
 function formatCustomer(row) {
   const address = String(row.address || '').trim();
@@ -21,12 +20,7 @@ function formatCustomer(row) {
 }
 
 async function getAllCustomers() {
-  let rows;
-  if (sheetService.isConfigured()) {
-    rows = await sheets.getRows('customers');
-  } else {
-    rows = await sheetService.readTab('customers');
-  }
+  const rows = await sheetService.readTab('customers');
   return rows.map(formatCustomer);
 }
 
@@ -78,12 +72,7 @@ async function createCustomer(data) {
     state: data.state?.trim() || '',
   };
 
-  if (sheetService.isConfigured()) {
-    await sheets.appendRow('customers', newCustomer);
-  } else {
-    await sheetService.appendRow('customers', newCustomer);
-  }
-
+  await sheetService.appendRow('customers', newCustomer);
   return formatCustomer(newCustomer);
 }
 
@@ -109,12 +98,7 @@ async function updateCustomer(customerId, data) {
     state: data.state !== undefined ? data.state.trim() : existing.state,
   };
 
-  if (sheetService.isConfigured()) {
-    await sheets.updateRow('customers', 'customer_id', existing.customer_id, updated);
-  } else {
-    await sheetService.updateRow('customers', existing._rowIndex, updated);
-  }
-
+  await sheetService.updateRow('customers', 'customer_id', existing.customer_id, updated);
   return formatCustomer({ ...updated, _rowIndex: existing._rowIndex });
 }
 

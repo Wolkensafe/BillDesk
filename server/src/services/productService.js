@@ -1,5 +1,4 @@
 const { v4: uuidv4 } = require('uuid');
-const sheets = require('./sheets');
 const sheetService = require('./sheetService');
 
 function formatProduct(row) {
@@ -24,19 +23,17 @@ function formatProduct(row) {
 }
 
 async function getAllProducts() {
-  if (sheetService.isConfigured()) {
-    const rows = await sheets.getRows('products');
-    return rows.map(formatProduct);
-  }
   const rows = await sheetService.readTab('products');
   return rows.map(formatProduct);
 }
 
 async function getProductById(productId) {
   const products = await getAllProducts();
-  return products.find(
-    (p) => p.product_id.toLowerCase() === String(productId).toLowerCase().trim()
-  ) || null;
+  return (
+    products.find(
+      (p) => p.product_id.toLowerCase() === String(productId).toLowerCase().trim()
+    ) || null
+  );
 }
 
 async function searchProducts(query) {
@@ -73,30 +70,16 @@ async function createProduct(data) {
     gst_rate: parseFloat(data.gst_rate) || 0,
   };
 
-  if (sheetService.isConfigured()) {
-    await sheets.appendRow('products', newProduct);
-    if (newProduct.stock_qty > 0) {
-      await sheets.appendRow('stock_movements', {
-        id: uuidv4(),
-        product_id: newProduct.product_id,
-        doc_id: 'INITIAL',
-        qty_change: newProduct.stock_qty,
-        reason: 'Initial stock entry',
-        created_at: new Date().toISOString(),
-      });
-    }
-  } else {
-    await sheetService.appendRow('products', newProduct);
-    if (newProduct.stock_qty > 0) {
-      await sheetService.appendRow('stock_movements', {
-        id: uuidv4(),
-        product_id: newProduct.product_id,
-        doc_id: 'INITIAL',
-        qty_change: newProduct.stock_qty,
-        reason: 'Initial stock entry',
-        created_at: new Date().toISOString(),
-      });
-    }
+  await sheetService.appendRow('products', newProduct);
+  if (newProduct.stock_qty > 0) {
+    await sheetService.appendRow('stock_movements', {
+      id: uuidv4(),
+      product_id: newProduct.product_id,
+      doc_id: 'INITIAL',
+      qty_change: newProduct.stock_qty,
+      reason: 'Initial stock entry',
+      created_at: new Date().toISOString(),
+    });
   }
 
   return formatProduct(newProduct);
@@ -124,11 +107,7 @@ async function updateProduct(productId, data) {
     gst_rate: data.gst_rate !== undefined && data.gst_rate !== '' ? parseFloat(data.gst_rate) : (existing.gst_rate || 0),
   };
 
-  if (sheetService.isConfigured()) {
-    await sheets.updateRow('products', 'product_id', existing.product_id, updated);
-  } else {
-    await sheetService.updateRow('products', existing._rowIndex, updated);
-  }
+  await sheetService.updateRow('products', 'product_id', existing.product_id, updated);
 
   // If stock was adjusted manually
   const diff = updated.stock_qty - existing.stock_qty;
@@ -142,11 +121,7 @@ async function updateProduct(productId, data) {
       created_at: new Date().toISOString(),
     };
 
-    if (sheetService.isConfigured()) {
-      await sheets.appendRow('stock_movements', movement);
-    } else {
-      await sheetService.appendRow('stock_movements', movement);
-    }
+    await sheetService.appendRow('stock_movements', movement);
   }
 
   return formatProduct({ ...updated, _rowIndex: existing._rowIndex });
@@ -162,19 +137,7 @@ async function deleteProduct(productId) {
     throw new Error(`Product '${productId}' not found.`);
   }
 
-  if (sheetService.isConfigured()) {
-    await sheets.deleteRow('products', 'product_id', existing.product_id);
-  } else {
-    // Delete in memoryStore
-    const memory = sheetService.readTab; // triggers memoryStore
-    const rows = await sheetService.readTab('products');
-    const filtered = rows.filter(
-      (r) => String(r.product_id).toLowerCase() !== String(productId).toLowerCase().trim()
-    );
-    // replace rows
-    require('./mockData').INITIAL_DATA.products = filtered;
-  }
-
+  await sheetService.deleteRow('products', 'product_id', existing.product_id);
   return { success: true, deletedProductId: productId };
 }
 
@@ -201,38 +164,21 @@ async function adjustStock(productId, qtyChange, reason, docId = '') {
     gst_rate: product.gst_rate !== undefined ? product.gst_rate : 18,
   };
 
-  if (sheetService.isConfigured()) {
-    await sheets.updateRow('products', 'product_id', product.product_id, updated);
-    await sheets.appendRow('stock_movements', {
-      id: uuidv4(),
-      product_id: product.product_id,
-      doc_id: docId || '',
-      qty_change: qtyChange,
-      reason: reason || 'Stock adjustment',
-      created_at: new Date().toISOString(),
-    });
-  } else {
-    await sheetService.updateRow('products', product._rowIndex, updated);
-    await sheetService.appendRow('stock_movements', {
-      id: uuidv4(),
-      product_id: product.product_id,
-      doc_id: docId || '',
-      qty_change: qtyChange,
-      reason: reason || 'Stock adjustment',
-      created_at: new Date().toISOString(),
-    });
-  }
+  await sheetService.updateRow('products', 'product_id', product.product_id, updated);
+  await sheetService.appendRow('stock_movements', {
+    id: uuidv4(),
+    product_id: product.product_id,
+    doc_id: docId || '',
+    qty_change: qtyChange,
+    reason: reason || 'Stock adjustment',
+    created_at: new Date().toISOString(),
+  });
 
   return { product: formatProduct(updated) };
 }
 
 async function getStockMovements(productId = null) {
-  let rows;
-  if (sheetService.isConfigured()) {
-    rows = await sheets.getRows('stock_movements');
-  } else {
-    rows = await sheetService.readTab('stock_movements');
-  }
+  const rows = await sheetService.readTab('stock_movements');
 
   const formatted = rows.map((r) => ({
     id: r.id,

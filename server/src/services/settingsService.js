@@ -1,5 +1,4 @@
 const sheetService = require('./sheetService');
-const sheets = require('./sheets');
 
 const DEFAULT_SETTINGS = {
   org_name: 'Your Company Name',
@@ -34,23 +33,7 @@ async function updateSetting(key, value) {
   const cleanKey = String(key || '').trim();
   const cleanVal = value !== undefined && value !== null ? String(value) : '';
 
-  const rows = await sheetService.readTab('settings');
-  const existing = rows.find((r) => String(r.key || '').trim().toLowerCase() === cleanKey.toLowerCase());
-
-  if (sheetService.isConfigured()) {
-    if (existing) {
-      await sheets.updateRow('settings', 'key', existing.key, { key: cleanKey, value: cleanVal });
-    } else {
-      await sheets.appendRow('settings', { key: cleanKey, value: cleanVal });
-    }
-  } else {
-    if (existing) {
-      await sheetService.updateRow('settings', existing._rowIndex, { key: cleanKey, value: cleanVal });
-    } else {
-      await sheetService.appendRow('settings', { key: cleanKey, value: cleanVal });
-    }
-  }
-
+  await sheetService.appendRow('settings', { key: cleanKey, value: cleanVal });
   return { key: cleanKey, value: cleanVal };
 }
 

@@ -43,7 +43,7 @@ app.use(errorHandler);
 app.listen(PORT, () => {
   console.log(`\n===========================================`);
   console.log(`🚀 BillDesk API server running on port ${PORT}`);
-  console.log(`📊 Mode: ${isConfigured() ? 'LIVE (Connected to Google Sheets)' : 'TEST (In-memory storage & seed data)'}`);
+  console.log(`📊 Mode: SQLite (Local billdesk.db)`);
   console.log(`📡 URL: http://localhost:${PORT}`);
   console.log(`===========================================\n`);
 });

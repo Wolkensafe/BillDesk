@@ -1,10 +1,14 @@
-const fs = require('fs');
-const sheets = require('./sheets');
-const { getSheetId, getCredentialsPath } = require('../config/googleSheets');
-const { INITIAL_DATA } = require('./mockData');
+/**
+ * sheetService.js — SQLite Database Adapter for BillDesk.
+ *
+ * Replaces the Google Sheets / In-Memory dual mode with a high-performance,
+ * local SQLite implementation backed by better-sqlite3.
+ * Preserves the exact public API so existing controllers and services continue to work.
+ */
 
-// In-memory fallback store
-const memoryStore = JSON.parse(JSON.stringify(INITIAL_DATA));
+'use strict';
+
+const db = require('../db');
 
 const TAB_SCHEMAS = {
   settings: ['key', 'value'],
@@ -50,107 +54,211 @@ const TAB_SCHEMAS = {
   organizations: [
     'org_id',
     'org_name',
+    'username',
     'contact_name',
     'email',
     'phone',
+    'logo',
     'address',
     'gstin',
     'status',
+    'approval_token',
     'created_at',
     'approved_at',
+    'rejected_at',
+    'rejection_reason',
     'spreadsheet_id',
     'user_id',
     'phone_alias',
+    'password_hash',
     'must_change_password',
+    'current_session_token',
+    'password_changed_at',
   ],
 };
 
+const PRIMARY_KEYS = {
+  settings: 'key',
+  products: 'product_id',
+  customers: 'customer_id',
+  documents: 'doc_id',
+  document_items: 'id',
+  stock_movements: 'id',
+  sequences: 'doc_type',
+  organizations: 'org_id',
+};
+
+const PREFIX_MAP = {
+  INVOICE: 'INV',
+  ESTIMATE: 'EST',
+  MEMO: 'MEMO',
+};
+
+/**
+ * SQLite is always configured and active.
+ */
 function isConfigured() {
-  const sheetId = getSheetId();
-  const keyPath = getCredentialsPath();
-  return Boolean(sheetId && keyPath && fs.existsSync(keyPath));
+  return true;
 }
 
+/**
+ * Read all rows from a table.
+ * Attaches a virtual _rowIndex (starting at 2) for backwards compatibility.
+ */
 async function readTab(tabName) {
-  if (!isConfigured()) {
-    // Memory store fallback
-    return (memoryStore[tabName] || []).map((row, idx) => ({
-      ...row,
-      _rowIndex: row._rowIndex || idx + 2,
-    }));
-  }
-
-  // Use reusable sheets.js data layer
-  return sheets.getRows(tabName);
+  const stmt = db.prepare(`SELECT * FROM ${tabName}`);
+  const rows = stmt.all();
+  return rows.map((row, idx) => ({
+    ...row,
+    _rowIndex: idx + 2,
+  }));
 }
 
+/**
+ * Alias for readTab
+ */
+async function getRows(tabName) {
+  return readTab(tabName);
+}
+
+/**
+ * Append or replace a row in the table.
+ */
+async function appendRow(tabName, object) {
+  if (!object) return;
+  const { _rowIndex, ...cleanObj } = object;
+  const cols = Object.keys(cleanObj);
+  if (cols.length === 0) return;
+
+  const placeholders = cols.map(() => '?').join(', ');
+  const sql = `INSERT OR REPLACE INTO ${tabName} (${cols.join(', ')}) VALUES (${placeholders})`;
+  const vals = cols.map((c) => cleanObj[c]);
+  return db.prepare(sql).run(...vals);
+}
+
+/**
+ * Batch append rows within a single transaction.
+ */
 async function appendRows(tabName, objects) {
   if (!objects || objects.length === 0) return;
 
-  if (!isConfigured()) {
-    if (!memoryStore[tabName]) memoryStore[tabName] = [];
-    objects.forEach((obj) => {
-      const rowIndex = memoryStore[tabName].length + 2;
-      memoryStore[tabName].push({ ...obj, _rowIndex: rowIndex });
-    });
-    return;
-  }
-
-  for (const obj of objects) {
-    await sheets.appendRow(tabName, obj);
-  }
-}
-
-async function appendRow(tabName, object) {
-  if (!isConfigured()) {
-    return appendRows(tabName, [object]);
-  }
-  return sheets.appendRow(tabName, object);
-}
-
-async function updateRow(tabName, rowIndex, object) {
-  if (!isConfigured()) {
-    if (!memoryStore[tabName]) memoryStore[tabName] = [];
-    const index = memoryStore[tabName].findIndex((r) => r._rowIndex === rowIndex);
-    if (index !== -1) {
-      memoryStore[tabName][index] = { ...memoryStore[tabName][index], ...object, _rowIndex: rowIndex };
-    } else {
-      memoryStore[tabName].push({ ...object, _rowIndex: rowIndex });
+  const insertTx = db.transaction((rows) => {
+    for (const obj of rows) {
+      const { _rowIndex, ...cleanObj } = obj;
+      const cols = Object.keys(cleanObj);
+      if (cols.length === 0) continue;
+      const placeholders = cols.map(() => '?').join(', ');
+      const sql = `INSERT OR REPLACE INTO ${tabName} (${cols.join(', ')}) VALUES (${placeholders})`;
+      const vals = cols.map((c) => cleanObj[c]);
+      db.prepare(sql).run(...vals);
     }
-    return;
+  });
+
+  insertTx(objects);
+}
+
+/**
+ * Update a row in the table.
+ * Supports both signatures:
+ *   updateRow(tabName, rowIndex, object)
+ *   updateRow(tabName, keyCol, keyVal, object)
+ */
+async function updateRow(tabName, arg2, arg3, arg4) {
+  let keyCol;
+  let keyVal;
+  let object;
+
+  if (arg4 !== undefined) {
+    // updateRow(tabName, keyCol, keyVal, object)
+    keyCol = arg2;
+    keyVal = arg3;
+    object = arg4;
+  } else {
+    // updateRow(tabName, rowIndex, object)
+    const rowIndex = arg2;
+    object = arg3;
+    keyCol = PRIMARY_KEYS[tabName] || 'id';
+
+    if (object && object[keyCol] !== undefined) {
+      keyVal = object[keyCol];
+    } else {
+      const rows = await readTab(tabName);
+      const match = rows.find((r) => r._rowIndex === rowIndex);
+      if (match && match[keyCol] !== undefined) {
+        keyVal = match[keyCol];
+      }
+    }
   }
 
-  // In Google Sheets, update by primary key
-  const primaryKeys = {
-    settings: 'key',
-    products: 'product_id',
-    customers: 'customer_id',
-    documents: 'doc_id',
-    document_items: 'id',
-    sequences: 'doc_type',
-    organizations: 'org_id',
-  };
+  if (!object) return;
+  const { _rowIndex, ...cleanObj } = object;
 
-  const keyCol = primaryKeys[tabName];
-  if (keyCol && object[keyCol]) {
-    return sheets.updateRow(tabName, keyCol, object[keyCol], object);
+  if (!keyCol || keyVal === undefined) {
+    return appendRow(tabName, cleanObj);
   }
 
-  // Fallback: fetch rows to match rowIndex
-  const rows = await sheets.getRows(tabName);
-  const match = rows.find((r) => r._rowIndex === rowIndex);
-  if (match && keyCol && match[keyCol]) {
-    return sheets.updateRow(tabName, keyCol, match[keyCol], object);
-  }
+  const cols = Object.keys(cleanObj).filter((c) => c !== keyCol);
+  if (cols.length === 0) return;
 
-  return sheets.appendRow(tabName, object);
+  const setClause = cols.map((c) => `${c} = ?`).join(', ');
+  const sql = `UPDATE ${tabName} SET ${setClause} WHERE ${keyCol} = ?`;
+  const vals = [...cols.map((c) => cleanObj[c]), keyVal];
+
+  const info = db.prepare(sql).run(...vals);
+  if (info.changes === 0) {
+    // Row not found, insert instead
+    return appendRow(tabName, { ...cleanObj, [keyCol]: keyVal });
+  }
+  return info;
+}
+
+/**
+ * Delete a row by primary key or specified column.
+ */
+async function deleteRow(tabName, keyCol, keyVal) {
+  const col = keyCol || PRIMARY_KEYS[tabName] || 'id';
+  const sql = `DELETE FROM ${tabName} WHERE ${col} = ?`;
+  return db.prepare(sql).run(keyVal);
+}
+
+/**
+ * Atomically increment sequence for doc_type and return formatted document number.
+ */
+async function nextNumber(docType) {
+  const normalizedType = String(docType).toUpperCase().trim();
+  const prefix = PREFIX_MAP[normalizedType] || normalizedType;
+
+  const getAndIncrement = db.transaction(() => {
+    const row = db.prepare('SELECT next_no FROM sequences WHERE doc_type = ?').get(normalizedType);
+    let currentNo = 1;
+    if (row) {
+      currentNo = parseInt(row.next_no, 10) || 1;
+      db.prepare('UPDATE sequences SET next_no = ? WHERE doc_type = ?').run(currentNo + 1, normalizedType);
+    } else {
+      db.prepare('INSERT INTO sequences (doc_type, next_no) VALUES (?, ?)').run(normalizedType, 2);
+    }
+    return currentNo;
+  });
+
+  const num = getAndIncrement();
+  const paddedNo = String(num).padStart(4, '0');
+  return `${prefix}-${paddedNo}`;
+}
+
+function invalidateCache() {
+  // SQLite queries are direct and fast; no cache invalidation needed.
 }
 
 module.exports = {
   isConfigured,
   TAB_SCHEMAS,
+  PRIMARY_KEYS,
   readTab,
+  getRows,
   appendRow,
   appendRows,
   updateRow,
+  deleteRow,
+  nextNumber,
+  invalidateCache,
 };
