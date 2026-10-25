@@ -1,85 +1,128 @@
+/**
+ * orgService.js — SQLite Organization & Auth Service for BillDesk.
+ *
+ * Persists organizations in the SQLite `organizations` table.
+ * Automatically imports existing organizations from organizations.json on first run.
+ */
+
+'use strict';
+
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const db = require('../db');
 const emailService = require('./emailService');
-const { getSheets, getSheetId } = require('../config/googleSheets');
-const { isConfigured } = require('./sheetService');
+const sheetProvisioner = require('./sheetProvisioner');
 
 const DATA_DIR = path.resolve(__dirname, '../../data');
-const DATA_FILE = path.join(DATA_DIR, 'organizations.json');
-
-// Ensure data directory exists
-if (!fs.existsSync(DATA_DIR)) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-}
-
-// In-memory / file cache of organizations
-let organizations = [];
-
-function loadData() {
-  if (fs.existsSync(DATA_FILE)) {
-    try {
-      const content = fs.readFileSync(DATA_FILE, 'utf8');
-      organizations = JSON.parse(content);
-      return;
-    } catch (err) {
-      console.error('Failed to parse organizations.json, resetting to empty list:', err.message);
-    }
-  }
-  organizations = [];
-}
-
-function saveData() {
-  try {
-    fs.writeFileSync(DATA_FILE, JSON.stringify(organizations, null, 2), 'utf8');
-  } catch (err) {
-    console.error('Failed to save organizations.json:', err.message);
-  }
-}
-
-// Load on startup
-loadData();
+const LEGACY_JSON_FILE = path.join(DATA_DIR, 'organizations.json');
 
 function hashPassword(password) {
   const salt = 'billdesk_salt_2026';
   return crypto.createHash('sha256').update(password + salt).digest('hex');
 }
 
-const sheetProvisioner = require('./sheetProvisioner');
+function rowToOrg(row) {
+  if (!row) return null;
+  return {
+    orgId: row.org_id,
+    orgName: row.org_name,
+    username: row.username || '',
+    contactName: row.contact_name || '',
+    email: row.email,
+    phone: row.phone || '',
+    logo: row.logo || '',
+    address: row.address || '',
+    gstin: row.gstin || '',
+    status: row.status,
+    approvalToken: row.approval_token || '',
+    createdAt: row.created_at,
+    approvedAt: row.approved_at || null,
+    rejectedAt: row.rejected_at || null,
+    rejectionReason: row.rejection_reason || null,
+    spreadsheetId: row.spreadsheet_id || null,
+    userId: row.user_id || '',
+    phoneAlias: row.phone_alias || '',
+    passwordHash: row.password_hash || '',
+    mustChangePassword: Boolean(row.must_change_password),
+    currentSessionToken: row.current_session_token || '',
+    passwordChangedAt: row.password_changed_at || null,
+  };
+}
 
-async function syncOrgToLiveSheet(action, org) {
-  if (!isConfigured()) return;
+function orgToRow(org) {
+  return {
+    org_id: org.orgId,
+    org_name: org.orgName,
+    username: org.username || '',
+    contact_name: org.contactName || '',
+    email: org.email,
+    phone: org.phone || '',
+    logo: org.logo || '',
+    address: org.address || '',
+    gstin: org.gstin || '',
+    status: org.status || 'PENDING_APPROVAL',
+    approval_token: org.approvalToken || '',
+    created_at: org.createdAt || new Date().toISOString(),
+    approved_at: org.approvedAt || '',
+    rejected_at: org.rejectedAt || '',
+    rejection_reason: org.rejectionReason || '',
+    spreadsheet_id: org.spreadsheetId || '',
+    user_id: org.userId || org.email,
+    phone_alias: org.phoneAlias || org.phone,
+    password_hash: org.passwordHash || '',
+    must_change_password: org.mustChangePassword ? 1 : 0,
+    current_session_token: org.currentSessionToken || '',
+    password_changed_at: org.passwordChangedAt || '',
+  };
+}
+
+function saveOrg(org) {
+  const row = orgToRow(org);
+  const cols = Object.keys(row);
+  const placeholders = cols.map(() => '?').join(', ');
+  const sql = `INSERT OR REPLACE INTO organizations (${cols.join(', ')}) VALUES (${placeholders})`;
+  db.prepare(sql).run(...cols.map((c) => row[c]));
+}
+
+function getAllOrgs() {
+  const rows = db.prepare('SELECT * FROM organizations').all();
+  return rows.map(rowToOrg);
+}
+
+// ── One-time Migration from organizations.json ────────────────────────────────
+function migrateFromJsonIfNeeded() {
+  if (!fs.existsSync(LEGACY_JSON_FILE)) return;
   try {
-    const sheetService = require('./sheetService');
-    const rowObj = {
-      org_id: org.orgId,
-      org_name: org.orgName,
-      contact_name: org.contactName || '',
-      email: org.email,
-      phone: org.phone,
-      address: org.address || '',
-      gstin: org.gstin || '',
-      status: org.status,
-      created_at: org.createdAt,
-      approved_at: org.approvedAt || '',
-      spreadsheet_id: org.spreadsheetId || '',
-      user_id: org.userId || org.email,
-      phone_alias: org.phoneAlias || org.phone,
-      must_change_password: org.mustChangePassword ? 'TRUE' : 'FALSE',
-    };
-
-    if (action === 'append') {
-      await sheetService.appendRow('organizations', rowObj);
-    } else if (action === 'update') {
-      await sheetService.updateRow('organizations', null, rowObj);
+    const content = fs.readFileSync(LEGACY_JSON_FILE, 'utf8');
+    const orgs = JSON.parse(content);
+    if (Array.isArray(orgs)) {
+      const insert = db.transaction((list) => {
+        for (const org of list) {
+          const exists = db.prepare('SELECT org_id FROM organizations WHERE org_id = ?').get(org.orgId);
+          if (!exists) {
+            saveOrg(org);
+          }
+        }
+      });
+      insert(orgs);
+      console.log(`✅ Migrated ${orgs.length} organizations from organizations.json into SQLite.`);
+    }
+    // Rename to .migrated for safe archive
+    const migratedPath = `${LEGACY_JSON_FILE}.migrated`;
+    if (!fs.existsSync(migratedPath)) {
+      fs.renameSync(LEGACY_JSON_FILE, migratedPath);
     }
   } catch (err) {
-    console.warn('[Live Sheet Org Sync Warning]:', err.message);
+    console.error('Warning: could not migrate organizations.json:', err.message);
   }
 }
 
+// Run migration on startup
+migrateFromJsonIfNeeded();
+
 /**
- * Onboard Google Sheet for approved organization using direct Google Sheets API
+ * Onboard Google Sheet for approved organization using direct Google Sheets API (if configured)
  */
 async function setupOrgSpreadsheet(org) {
   try {
@@ -95,7 +138,6 @@ async function setupOrgSpreadsheet(org) {
   }
 }
 
-/**
 /**
  * Register a new organization (Pending Approval)
  */
@@ -123,9 +165,10 @@ async function signupOrganization({
   }
 
   // Check for duplicates
-  const existing = organizations.find((o) => {
+  const orgs = getAllOrgs();
+  const existing = orgs.find((o) => {
     const emailMatch = o.email && o.email.toLowerCase() === cleanEmail;
-    const phoneMatch = o.phone && o.phone.replace(/[^\d+]/g, '') === cleanPhone;
+    const phoneMatch = cleanPhone && o.phone && o.phone.replace(/[^\d+]/g, '') === cleanPhone;
     const usernameMatch = cleanUsername && o.username && o.username.toLowerCase() === cleanUsername.toLowerCase();
     return emailMatch || phoneMatch || usernameMatch;
   });
@@ -150,23 +193,20 @@ async function signupOrganization({
     logo: cleanLogo,
     address: String(address || '').trim(),
     gstin: String(gstin || '').trim(),
-    status: 'PENDING_APPROVAL', // PENDING_APPROVAL | APPROVED | REJECTED
+    status: 'PENDING_APPROVAL',
     approvalToken,
     createdAt: new Date().toISOString(),
     approvedAt: null,
     spreadsheetId: null,
-    // Default credentials will be finalized upon approval:
     userId: cleanUsername || cleanEmail,
     phoneAlias: cleanPhone,
     passwordHash: hashPassword('admin123'),
     mustChangePassword: true,
   };
 
-  organizations.push(newOrg);
-  saveData();
-  syncOrgToLiveSheet('append', newOrg);
+  saveOrg(newOrg);
 
-  // Send approval email to admin (wolkensafe@gmail.com)
+  // Send approval email to admin
   const emailResult = await emailService.sendApprovalRequestEmail(newOrg);
 
   return {
@@ -178,7 +218,6 @@ async function signupOrganization({
     logo: newOrg.logo,
     status: newOrg.status,
     emailResult,
-    // Provide approvalToken in development test mode for quick 1-click testing
     _devApprovalToken: approvalToken,
   };
 }
@@ -191,7 +230,8 @@ async function approveOrganization(token) {
     throw new Error('Approval token is required.');
   }
 
-  const org = organizations.find((o) => o.approvalToken === token);
+  const orgs = getAllOrgs();
+  const org = orgs.find((o) => o.approvalToken === token);
   if (!org) {
     throw new Error('Invalid or expired approval token.');
   }
@@ -212,13 +252,12 @@ async function approveOrganization(token) {
   org.status = 'APPROVED';
   org.approvedAt = new Date().toISOString();
   org.spreadsheetId = spreadsheetId;
-  org.passwordHash = hashPassword('admin123'); // Ensure default password admin123
+  org.passwordHash = hashPassword('admin123');
   org.mustChangePassword = true;
 
-  saveData();
-  syncOrgToLiveSheet('update', org);
+  saveOrg(org);
 
-  // 3. Send welcome & credentials email to organization owner
+  // 3. Send welcome & credentials email
   await emailService.sendOrganizationApprovedEmail(org);
 
   return {
@@ -238,7 +277,8 @@ async function approveOrganization(token) {
  * Reject organization using approval token
  */
 async function rejectOrganization(token, reason = 'Registration request declined') {
-  const org = organizations.find((o) => o.approvalToken === token);
+  const orgs = getAllOrgs();
+  const org = orgs.find((o) => o.approvalToken === token);
   if (!org) {
     throw new Error('Invalid or expired approval token.');
   }
@@ -247,7 +287,7 @@ async function rejectOrganization(token, reason = 'Registration request declined
   org.rejectedAt = new Date().toISOString();
   org.rejectionReason = reason;
 
-  saveData();
+  saveOrg(org);
 
   return {
     success: true,
@@ -267,7 +307,8 @@ async function login({ userId, password }) {
   const cleanUserId = String(userId).trim();
   const cleanPhoneInput = cleanUserId.replace(/[^\d+]/g, '');
 
-  const org = organizations.find((o) => {
+  const orgs = getAllOrgs();
+  const org = orgs.find((o) => {
     const emailMatch = o.email && o.email.toLowerCase() === cleanUserId.toLowerCase();
     const phoneMatch = cleanPhoneInput && o.phone && o.phone.replace(/[^\d+]/g, '') === cleanPhoneInput;
     const usernameMatch = o.username && o.username.toLowerCase() === cleanUserId.toLowerCase();
@@ -297,7 +338,7 @@ async function login({ userId, password }) {
   // Create simple auth session token
   const sessionToken = crypto.randomBytes(32).toString('hex');
   org.currentSessionToken = sessionToken;
-  saveData();
+  saveOrg(org);
 
   return {
     token: sessionToken,
@@ -334,7 +375,8 @@ async function changePassword({ userId, currentPassword, newPassword, confirmPas
   const cleanUserId = String(userId).trim();
   const cleanPhoneInput = cleanUserId.replace(/[^\d+]/g, '');
 
-  const org = organizations.find((o) => {
+  const orgs = getAllOrgs();
+  const org = orgs.find((o) => {
     const emailMatch = o.email && o.email.toLowerCase() === cleanUserId.toLowerCase();
     const phoneMatch = cleanPhoneInput && o.phone && o.phone.replace(/[^\d+]/g, '') === cleanPhoneInput;
     const usernameMatch = o.username && o.username.toLowerCase() === cleanUserId.toLowerCase();
@@ -360,7 +402,7 @@ async function changePassword({ userId, currentPassword, newPassword, confirmPas
   org.mustChangePassword = false;
   org.passwordChangedAt = new Date().toISOString();
 
-  saveData();
+  saveOrg(org);
 
   return {
     success: true,
@@ -374,8 +416,8 @@ async function changePassword({ userId, currentPassword, newPassword, confirmPas
  */
 function findByToken(token) {
   if (!token) return null;
-  const org = organizations.find((o) => o.currentSessionToken === token);
-  return org ? sanitizeOrg(org) : null;
+  const row = db.prepare('SELECT * FROM organizations WHERE current_session_token = ?').get(token);
+  return row ? sanitizeOrg(rowToOrg(row)) : null;
 }
 
 /**
@@ -390,9 +432,9 @@ function sanitizeOrg(org) {
  * List all organizations (for admin review)
  */
 function listOrganizations() {
-  return organizations.map((o) => ({
+  return getAllOrgs().map((o) => ({
     ...sanitizeOrg(o),
-    approvalToken: o.approvalToken, // Provided for admin view
+    approvalToken: o.approvalToken,
   }));
 }
 
