@@ -1,31 +1,32 @@
 # BillDesk — Invoice & Inventory Management System
 
-BillDesk is a lightweight, responsive, and mobile-friendly invoice and inventory management ERP web application built with **React (Vite)**, **Node.js (Express)**, and powered directly by **Google Sheets** as a live database via the official `googleapis` package and a Google Cloud Service Account.
+BillDesk is a lightweight, responsive, and mobile-friendly invoice and inventory management ERP web application built with **React (Vite)**, **Node.js (Express)**, and powered by **SQLite (`better-sqlite3`)** in WAL mode for lightning-fast, offline-capable local storage, with optional **Google Sheets** syncing and automated provisioning.
 
 ---
 
 ## Table of Contents
 1. [Overview & Features](#overview--features)
-2. [Google Sheet Setup (Tabs & Headers)](#1-google-sheet-setup-tabs--headers)
-3. [Google Cloud Service Account Setup](#2-google-cloud-service-account-setup)
+2. [Database: SQLite Architecture](#1-database-sqlite-architecture)
+3. [Running Tests & Acceptance Suite](#2-running-tests--acceptance-suite)
 4. [Environment Configuration (.env)](#3-environment-configuration-env)
 5. [Installation & Running](#4-installation--running)
-6. [Testing Google Sheets Connectivity](#5-testing-google-sheets-connectivity)
+6. [Optional Google Sheets Sync Setup](#5-optional-google-sheets-sync-setup)
 7. [Project Architecture](#6-project-architecture)
 
 ---
 
 ## Overview & Features
 
-- **Dashboard**: Live metrics including Total Invoiced, Outstanding (unpaid) balances, Number of Estimates, Number of Memos, Total Stock Valuation, Low Stock Alerts, and Recent Documents.
+- **Primary SQLite Database**: Fast, zero-config local relational database (`data/billdesk.db`) running with Write-Ahead Logging (WAL) and foreign key integrity.
+- **Dashboard**: Live metrics including Total Invoiced, Outstanding balances, Number of Estimates/Memos, Total Stock Valuation, Low Stock Alerts, and Recent Documents.
 - **Invoices**: Create invoices with product autocomplete, dynamic line-item totals, tax/discount calculation, and **automatic inventory stock deduction** logged in `stock_movements`.
 - **Estimates**: Issue quotations to clients with zero stock impact. Convert any estimate into an invoice in **1 click** (auto-assigns next `INV-XXXX` number and deducts inventory).
 - **Memos**: Delivery and internal transit goods tracking.
 - **Inventory Module**: Product catalogue, quick stock buttons (`+10`, `-1`), stock edit/delete, low-stock row highlights, and complete chronological movement audit logs.
 - **Dedicated Document View & Print**: Executive printable layout ready for physical A4 printing or 1-click PDF download via browser print.
-- **Automated Sequential Numbering**: `INV-0001`, `EST-0001`, `MEMO-0001` read and incremented through the `sequences` tab.
-- **Concurrency & Rate Limit Protection**: All writes are serialized via an in-memory queue/lock, and reads are cached for 5 seconds to prevent Google API rate limits.
-- **Demo / Fallback Mode**: Works out of the box with pre-seeded in-memory data for instant local testing even before Google Sheets credentials are configured.
+- **Automated Sequential Numbering**: `INV-0001`, `EST-0001`, `MEMO-0001` read and incremented atomically through SQLite transactions.
+- **Authentication & Multi-Tenancy**: Organizations table with admin approval workflows and secure hashed password authentication.
+- **Seed & CLI Migration**: Instant demo data seed and schema management with `node server/src/migrate.js --seed`.
 
 ---
 

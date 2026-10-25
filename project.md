@@ -171,27 +171,29 @@ Invoice system/
 |  +--------------------+      +---------------------------+            |
 |  | Auth / Org Mgmt    |      | Business Logic Services   |           |
 |  | orgService.js      |      | documentService.js        |           |
-|  | organizations.json |      | productService.js         |           |
-|  | (local JSON store) |      | customerService.js        |           |
-|  +--------------------+      +-------------+-------------+           |
-|                                            |                          |
-|                              +-------------v-----------+              |
-|                              |     sheetService.js     |             |
-|                              |   (Dual-Mode Facade)    |             |
-|                              +-------+--------+--------+              |
-|                                      |        |                       |
-|                        +-------------v-+  +---v-----------+          |
-|                        |   sheets.js   |  |  mockData.js  |         |
-|                        |  (Live Mode)  |  | (Test/Demo)   |         |
-|                        +-------+-------+  +---------------+          |
-+--------------------------------+--------------------------------------+
-                                 |
-                                 | HTTPS — Google Sheets API v4
-                                 v
+|  | (SQLite backed)    |      | productService.js         |           |
+|  |                    |      | customerService.js        |           |
+|  +---------+----------+      +-------------+-------------+           |
+|            |                               |                         |
+|            |                  +------------v------------+            |
+|            |                  |     sheetService.js     |            |
+|            |                  |   (SQLite DB Adapter)   |            |
+|            |                  +------------+------------+            |
+|            |                               |                         |
+|            +---------------+---------------+                         |
+|                            |                                         |
+|                            v                                         |
+|                 +--------------------+                               |
+|                 |     db.js          |                               |
+|                 |  (better-sqlite3)  |                               |
+|                 +----------+---------+                               |
++----------------------------|-----------------------------------------+
+                             | Direct I/O (WAL mode)
+                             v
 +-----------------------------------------------------------------------+
-|                      Google Sheets (Database)                         |
+|                    SQLite Database (data/billdesk.db)                 |
 |                                                                       |
-|  Per-Organization Spreadsheet:                                        |
+|  Tables:                                                              |
 |  [ products ] [ customers ] [ documents ] [ document_items ]         |
 |  [ stock_movements ] [ sequences ] [ settings ] [ organizations ]    |
 +-----------------------------------------------------------------------+
