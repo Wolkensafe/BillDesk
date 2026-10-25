@@ -28,3 +28,12 @@ logs/
 Thumbs.db
 .vscode/
 .idea/
+
+# SQLite Database & Backups
+*.db
+*.db-*
+*.bak
+server/data/backups/
+server/data/orgs/
+server/test/.tmp-test-dbs/
+

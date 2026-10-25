@@ -7,6 +7,7 @@
   "scripts": {
     "start": "node src/index.js",
     "dev": "node --watch src/index.js",
+    "test:foundation": "node test/db-foundation.test.js",
     "test:sheets": "node test-sheets.js",
     "setup:tabs": "node setup-tabs.js"
   },
