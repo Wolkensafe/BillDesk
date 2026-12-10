@@ -1,0 +1,168 @@
+const API_BASE = '/api';
+
+async function request(endpoint, options = {}) {
+  const url = `${API_BASE}${endpoint}`;
+  let token = localStorage.getItem('billdesk_auth_token');
+  const orgId = localStorage.getItem('billdesk_org_id');
+
+  const headers = {
+    'Content-Type': 'application/json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(orgId ? { 'X-Org-ID': orgId } : {}),
+    ...options.headers,
+  };
+
+  const config = {
+    headers,
+    ...options,
+  };
+
+  try {
+    const response = await fetch(url, config);
+    const data = await response.json();
+
+    if (response.status === 401 && (data.error?.includes('expired') || data.error?.includes('Invalid or expired authentication token'))) {
+      // Clear stale token so subsequent requests do not get repeatedly rejected
+      localStorage.removeItem('billdesk_auth_token');
+      // Dispatch custom event so app can react or prompt user to re-authenticate
+      window.dispatchEvent(new CustomEvent('billdesk:auth-expired', { detail: { error: data.error } }));
+    }
+
+    if (!response.ok || data.success === false) {
+      throw new Error(data.error || `Request failed with status ${response.status}`);
+    }
+
+    return data;
+  } catch (error) {
+    console.error(`API Error [${endpoint}]:`, error);
+    throw error;
+  }
+}
+
+export const api = {
+  // Authentication & Organizations
+  signup: (data) =>
+    request('/auth/signup', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  login: (data) =>
+    request('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  changePassword: (data) =>
+    request('/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  getMe: () => request('/auth/me'),
+  getOrganizations: () => request('/auth/organizations'),
+  approveOrg: (token) => request(`/auth/approve?token=${encodeURIComponent(token)}`),
+  rejectOrg: (token, reason = '') =>
+    request(`/auth/reject?token=${encodeURIComponent(token)}${reason ? `&reason=${encodeURIComponent(reason)}` : ''}`),
+
+  // Status & Health
+  getStatus: () => request('/status'),
+
+  // Settings
+  getSettings: () => request('/settings'),
+  updateSettings: (settings) =>
+    request('/settings', {
+      method: 'PUT',
+      body: JSON.stringify(settings),
+    }),
+
+  // Dashboard
+  getDashboard: () => request('/dashboard'),
+
+  // Products
+  getProducts: (q = '') =>
+    request(`/products${q ? `?q=${encodeURIComponent(q)}` : ''}`),
+  getProduct: (id) => request(`/products/${encodeURIComponent(id)}`),
+  createProduct: (product) =>
+    request('/products', {
+      method: 'POST',
+      body: JSON.stringify(product),
+    }),
+  updateProduct: (id, updates) =>
+    request(`/products/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(updates),
+    }),
+  deleteProduct: (id) =>
+    request(`/products/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  getStockMovements: (productId = '') =>
+    request(`/stock-movements${productId ? `?productId=${encodeURIComponent(productId)}` : ''}`),
+
+  // Customers
+  getCustomers: (search = '') =>
+    request(`/customers${search ? `?search=${encodeURIComponent(search)}` : ''}`),
+  createCustomer: (customer) =>
+    request('/customers', {
+      method: 'POST',
+      body: JSON.stringify(customer),
+    }),
+
+  // Documents
+  getDocuments: (type = '') =>
+    request(`/documents${type ? `?type=${encodeURIComponent(type)}` : ''}`),
+  getDocument: (id) => request(`/documents/${encodeURIComponent(id)}`),
+  createDocument: (doc) =>
+    request('/documents', {
+      method: 'POST',
+      body: JSON.stringify(doc),
+    }),
+  updateDocumentStatus: (id, status) =>
+    request(`/documents/${encodeURIComponent(id)}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    }),
+  convertEstimate: (id) =>
+    request(`/documents/${encodeURIComponent(id)}/convert`, {
+      method: 'POST',
+    }),
+
+  // RBAC & Multi-Organization
+  getMyPermissions: () => request('/auth/me/permissions'),
+  getMyOrganizations: () => request('/auth/my-organizations'),
+  getModuleRegistry: () => request('/auth/module-registry'),
+
+  // Roles & Permissions
+  getRoles: () => request('/team/roles'),
+  getRole: (id) => request(`/team/roles/${encodeURIComponent(id)}`),
+  createRole: (role) =>
+    request('/team/roles', {
+      method: 'POST',
+      body: JSON.stringify(role),
+    }),
+  updateRole: (id, updates) =>
+    request(`/team/roles/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(updates),
+    }),
+  deleteRole: (id) =>
+    request(`/team/roles/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
+  // Team Members
+  getTeamMembers: () => request('/team/members'),
+  getTeamMember: (id) => request(`/team/members/${encodeURIComponent(id)}`),
+  addTeamMember: (member) =>
+    request('/team/members', {
+      method: 'POST',
+      body: JSON.stringify(member),
+    }),
+  updateTeamMember: (id, updates) =>
+    request(`/team/members/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(updates),
+    }),
+  removeTeamMember: (id) =>
+    request(`/team/members/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+};

@@ -1,0 +1,600 @@
+/**
+ * orgService.js — SQLite Organization & Auth Service for BillDesk.
+ *
+ * Persists organizations in the SQLite `organizations` table.
+ * Automatically imports existing organizations from organizations.json on first run.
+ */
+
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const db = require('../db');
+const emailService = require('./emailService');
+const { hashPassword, verifyPassword, needsRehash } = require('../utils/password');
+
+const DATA_DIR = path.resolve(__dirname, '../../data');
+const LEGACY_JSON_FILE = path.join(DATA_DIR, 'organizations.json');
+
+function rowToOrg(row) {
+  if (!row) return null;
+  return {
+    orgId: row.org_id,
+    orgName: row.org_name,
+    username: row.username || '',
+    contactName: row.contact_name || '',
+    email: row.email,
+    phone: row.phone || '',
+    logo: row.logo || '',
+    address: row.address || '',
+    gstin: row.gstin || '',
+    status: row.status,
+    approvalToken: row.approval_token || '',
+    createdAt: row.created_at,
+    approvedAt: row.approved_at || null,
+    rejectedAt: row.rejected_at || null,
+    rejectionReason: row.rejection_reason || null,
+    spreadsheetId: row.spreadsheet_id || null,
+    userId: row.user_id || '',
+    phoneAlias: row.phone_alias || '',
+    passwordHash: row.password_hash || '',
+    mustChangePassword: Boolean(row.must_change_password),
+    currentSessionToken: row.current_session_token || '',
+    passwordChangedAt: row.password_changed_at || null,
+  };
+}
+
+function orgToRow(org) {
+  return {
+    org_id: org.orgId,
+    org_name: org.orgName,
+    username: org.username || '',
+    contact_name: org.contactName || '',
+    email: org.email,
+    phone: org.phone || '',
+    logo: org.logo || '',
+    address: org.address || '',
+    gstin: org.gstin || '',
+    status: org.status || 'PENDING_APPROVAL',
+    approval_token: org.approvalToken || '',
+    created_at: org.createdAt || new Date().toISOString(),
+    approved_at: org.approvedAt || '',
+    rejected_at: org.rejectedAt || '',
+    rejection_reason: org.rejectionReason || '',
+    spreadsheet_id: org.spreadsheetId || '',
+    user_id: org.userId || org.email,
+    phone_alias: org.phoneAlias || org.phone,
+    password_hash: org.passwordHash || '',
+    must_change_password: org.mustChangePassword ? 1 : 0,
+    current_session_token: org.currentSessionToken || '',
+    password_changed_at: org.passwordChangedAt || '',
+  };
+}
+
+function saveOrg(org) {
+  const row = orgToRow(org);
+  const cols = Object.keys(row);
+  const placeholders = cols.map(() => '?').join(', ');
+  const sql = `INSERT OR REPLACE INTO organizations (${cols.join(', ')}) VALUES (${placeholders})`;
+  db.prepare(sql).run(...cols.map((c) => row[c]));
+}
+
+function getAllOrgs() {
+  const rows = db.prepare('SELECT * FROM organizations').all();
+  return rows.map(rowToOrg);
+}
+
+// ── One-time Migration from organizations.json ────────────────────────────────
+function migrateFromJsonIfNeeded() {
+  if (!fs.existsSync(LEGACY_JSON_FILE)) return;
+  try {
+    const content = fs.readFileSync(LEGACY_JSON_FILE, 'utf8');
+    const orgs = JSON.parse(content);
+    if (Array.isArray(orgs)) {
+      const insert = db.transaction((list) => {
+        for (const org of list) {
+          const exists = db.prepare('SELECT org_id FROM organizations WHERE org_id = ?').get(org.orgId);
+          if (!exists) {
+            saveOrg(org);
+          }
+        }
+      });
+      insert(orgs);
+      console.log(`✅ Migrated ${orgs.length} organizations from organizations.json into SQLite.`);
+    }
+    // Rename to .migrated for safe archive
+    const migratedPath = `${LEGACY_JSON_FILE}.migrated`;
+    if (!fs.existsSync(migratedPath)) {
+      fs.renameSync(LEGACY_JSON_FILE, migratedPath);
+    }
+  } catch (err) {
+    console.error('Warning: could not migrate organizations.json:', err.message);
+  }
+}
+
+// Run migration on startup
+migrateFromJsonIfNeeded();
+
+/**
+ * Register a new organization (Pending Approval)
+ */
+async function signupOrganization({
+  username,
+  email,
+  phone,
+  logo = '',
+  orgName = '',
+  contactName = '',
+  address = '',
+  gstin = '',
+}) {
+  const cleanUsername = String(username || contactName || '').trim();
+  const cleanOrgName = String(orgName || cleanUsername || 'Organization').trim();
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const cleanPhone = String(phone || '').replace(/[^\d+]/g, '').trim();
+  const cleanLogo = String(logo || '').trim();
+
+  if (!cleanUsername && !cleanOrgName) {
+    throw new Error('Username or Organization name is required.');
+  }
+  if (!cleanEmail || !cleanPhone) {
+    throw new Error('Email address and phone number are required.');
+  }
+
+  // Check for duplicates
+  const orgs = getAllOrgs();
+  const existing = orgs.find((o) => {
+    const emailMatch = o.email && o.email.toLowerCase() === cleanEmail;
+    const phoneMatch = cleanPhone && o.phone && o.phone.replace(/[^\d+]/g, '') === cleanPhone;
+    const usernameMatch = cleanUsername && o.username && o.username.toLowerCase() === cleanUsername.toLowerCase();
+    return emailMatch || phoneMatch || usernameMatch;
+  });
+
+  if (existing) {
+    if (existing.status === 'PENDING_APPROVAL') {
+      throw new Error('An organization with this username, email or phone is already pending administrator approval.');
+    }
+    throw new Error('An organization with this username, email or phone is already registered.');
+  }
+
+  // Generate a distinct, clean, and unique Organization ID at signup
+  const orgSlug = cleanOrgName.replace(/[^a-zA-Z0-9]/g, '').slice(0, 4).toUpperCase() || 'ORG';
+  const orgRandomSuffix = crypto.randomBytes(3).toString('hex').toUpperCase();
+  const orgId = `org_${orgSlug.toLowerCase()}_${Date.now()}`;
+  const approvalToken = crypto.randomBytes(24).toString('hex');
+
+  const newOrg = {
+    orgId,
+    orgName: cleanOrgName,
+    username: cleanUsername,
+    contactName: String(contactName || cleanUsername).trim(),
+    email: cleanEmail,
+    phone: cleanPhone,
+    logo: cleanLogo,
+    address: String(address || '').trim(),
+    gstin: String(gstin || '').trim(),
+    status: 'PENDING_APPROVAL',
+    approvalToken,
+    createdAt: new Date().toISOString(),
+    approvedAt: null,
+    spreadsheetId: null,
+    userId: cleanUsername || cleanEmail,
+    phoneAlias: cleanPhone,
+    passwordHash: hashPassword('admin123'),
+    mustChangePassword: true,
+  };
+
+  saveOrg(newOrg);
+
+  // Send approval email to admin
+  const emailResult = await emailService.sendApprovalRequestEmail(newOrg);
+
+  return {
+    success: true,
+    message: `Registration submitted successfully. Approval request sent to administrator (${emailService.ADMIN_EMAIL}).`,
+    orgId: newOrg.orgId,
+    orgName: newOrg.orgName,
+    username: newOrg.username,
+    logo: newOrg.logo,
+    status: newOrg.status,
+    emailResult,
+    _devApprovalToken: approvalToken,
+  };
+}
+
+/**
+ * Approve organization using approval token
+ */
+async function approveOrganization(token) {
+  if (!token) {
+    throw new Error('Approval token is required.');
+  }
+
+  const orgs = getAllOrgs();
+  const org = orgs.find((o) => o.approvalToken === token);
+  if (!org) {
+    throw new Error('Invalid or expired approval token.');
+  }
+
+  if (org.status === 'APPROVED') {
+    return {
+      success: true,
+      alreadyApproved: true,
+      message: 'Organization has already been approved.',
+      org: sanitizeOrg(org),
+    };
+  }
+
+  // 1. Activate organization
+  org.status = 'APPROVED';
+  org.approvedAt = new Date().toISOString();
+  org.passwordHash = hashPassword('admin123');
+  org.mustChangePassword = true;
+
+  saveOrg(org);
+
+  // 2. Seed default RBAC roles for this organization
+  try {
+    const rbacService = require('./rbacService');
+    rbacService.seedDefaultRoles(org.orgId);
+  } catch (err) {
+    console.warn('[approveOrganization] Could not seed roles:', err.message);
+  }
+
+  // 3. Send welcome & credentials email
+  await emailService.sendOrganizationApprovedEmail(org);
+
+  return {
+    success: true,
+    message: `Organization "${org.orgName}" has been successfully approved!`,
+    org: sanitizeOrg(org),
+    credentials: {
+      userId: org.email,
+      phoneUserId: org.phone,
+      defaultPassword: 'admin123',
+      mustChangePassword: true,
+    },
+  };
+}
+
+/**
+ * Reject organization using approval token
+ */
+async function rejectOrganization(token, reason = 'Registration request declined') {
+  const orgs = getAllOrgs();
+  const org = orgs.find((o) => o.approvalToken === token);
+  if (!org) {
+    throw new Error('Invalid or expired approval token.');
+  }
+
+  org.status = 'REJECTED';
+  org.rejectedAt = new Date().toISOString();
+  org.rejectionReason = reason;
+
+  saveOrg(org);
+
+  return {
+    success: true,
+    message: `Organization "${org.orgName}" has been rejected.`,
+    org: sanitizeOrg(org),
+  };
+}
+
+/**
+ * Authenticate user with Username, Email or Phone + Password
+ */
+async function login({ userId, password }) {
+  if (!userId || !password) {
+    throw new Error('User ID (Username, Email or Phone) and Password are required.');
+  }
+
+  const cleanUserId = String(userId).trim();
+  const cleanPhoneInput = cleanUserId.replace(/[^\d+]/g, '');
+
+  const rbacService = require('./rbacService');
+
+  // 1. Check if login matches a team member
+  const memberLogin = rbacService.loginMember(cleanUserId, password);
+  if (memberLogin) {
+    const sessionToken = crypto.randomBytes(32).toString('hex');
+    db.prepare('UPDATE org_members SET session_token = ? WHERE member_id = ?').run(sessionToken, memberLogin.member.memberId);
+    const org = getAllOrgs().find((o) => o.orgId === memberLogin.orgId);
+    const userOrgs = getUserOrganizations(memberLogin.member.employeeId || memberLogin.member.email);
+
+    return {
+      token: sessionToken,
+      user: {
+        userId: memberLogin.member.employeeId || memberLogin.member.email,
+        employeeId: memberLogin.member.employeeId || '',
+        username: memberLogin.member.name,
+        contactName: memberLogin.member.name,
+        email: memberLogin.member.email || '',
+        phone: memberLogin.member.phone || '',
+        logo: memberLogin.orgLogo || '',
+        role: memberLogin.member.roleName || 'member',
+        memberId: memberLogin.member.memberId,
+      },
+      org: org ? sanitizeOrg(org) : { orgId: memberLogin.orgId, orgName: memberLogin.orgName, logo: memberLogin.orgLogo },
+      userOrganizations: userOrgs,
+      permissions: memberLogin.permissions,
+      mustChangePassword: Boolean(memberLogin.member.mustChangePassword),
+    };
+  }
+
+  // 2. Check if login matches organization owner
+  const orgs = getAllOrgs();
+  const org = orgs.find((o) => {
+    const emailMatch = o.email && o.email.toLowerCase() === cleanUserId.toLowerCase();
+    const phoneMatch = cleanPhoneInput && o.phone && o.phone.replace(/[^\d+]/g, '') === cleanPhoneInput;
+    const usernameMatch = o.username && o.username.toLowerCase() === cleanUserId.toLowerCase();
+    const orgIdMatch = o.orgId && o.orgId.toLowerCase() === cleanUserId.toLowerCase();
+    return emailMatch || phoneMatch || usernameMatch || orgIdMatch;
+  });
+
+  if (!org) {
+    throw new Error('Invalid User ID or Password.');
+  }
+
+  if (org.status === 'PENDING_APPROVAL') {
+    throw new Error(`Your organization registration is currently pending administrator approval (${emailService.ADMIN_EMAIL}). You will receive your login details once approved.`);
+  }
+
+  if (org.status === 'REJECTED') {
+    throw new Error(`Your organization registration was not approved. Please contact ${emailService.ADMIN_EMAIL}.`);
+  }
+
+  const isValidPassword =
+    verifyPassword(password, org.passwordHash) ||
+    (org.mustChangePassword && password === 'admin123');
+
+  if (!isValidPassword) {
+    throw new Error('Invalid User ID or Password.');
+  }
+
+  // Transparently upgrade legacy SHA-256 hash to per-user salted scrypt
+  if (needsRehash(org.passwordHash) && verifyPassword(password, org.passwordHash)) {
+    org.passwordHash = hashPassword(password);
+  }
+
+  // Ensure default roles are seeded for this org
+  rbacService.seedDefaultRoles(org.orgId);
+  const ownerPermissions = rbacService.getMemberPermissions(org.orgId, null);
+
+  // Create simple auth session token
+  const sessionToken = crypto.randomBytes(32).toString('hex');
+  org.currentSessionToken = sessionToken;
+  saveOrg(org);
+
+  const userOrgs = getUserOrganizations(org.email);
+
+  return {
+    token: sessionToken,
+    user: {
+      userId: org.username || org.email,
+      username: org.username || org.contactName || '',
+      phone: org.phone,
+      contactName: org.contactName || org.username,
+      email: org.email,
+      logo: org.logo || '',
+      role: 'owner',
+    },
+    org: sanitizeOrg(org),
+    userOrganizations: userOrgs,
+    permissions: ownerPermissions,
+    mustChangePassword: Boolean(org.mustChangePassword),
+  };
+}
+
+/**
+ * Change password (Mandatory on first login after temporary password)
+ * Supports both organization owners and team members.
+ */
+async function changePassword({ userId, currentPassword, newPassword, confirmPassword }) {
+  if (!userId || !currentPassword || !newPassword) {
+    throw new Error('User ID, current password, and new password are required.');
+  }
+
+  if (newPassword.length < 6) {
+    throw new Error('New password must be at least 6 characters long.');
+  }
+
+  if (confirmPassword && newPassword !== confirmPassword) {
+    throw new Error('New password and confirmation password do not match.');
+  }
+
+  const cleanUserId = String(userId).trim();
+  const cleanPhoneInput = cleanUserId.replace(/[^\d+]/g, '');
+  const digitsOnly = cleanUserId.replace(/\D/g, '');
+
+  // 1. Check if user is a team member in org_members
+  const member = db.prepare(`
+    SELECT m.*, r.name as role_name
+    FROM org_members m
+    JOIN roles r ON r.role_id = m.role_id
+    WHERE m.member_id = ?
+       OR LOWER(m.employee_id) = ?
+       OR (m.email != '' AND LOWER(m.email) = ?)
+       OR (m.phone != '' AND (m.phone = ? OR REPLACE(REPLACE(m.phone, '+', ''), ' ', '') = ? OR (LENGTH(?) >= 10 AND REPLACE(m.phone, '+', '') LIKE '%' || ?)))
+       OR LOWER(m.name) = ?
+  `).get(cleanUserId, cleanUserId.toLowerCase(), cleanUserId.toLowerCase(), cleanUserId, digitsOnly, digitsOnly, digitsOnly, cleanUserId.toLowerCase());
+
+  if (member) {
+    const isCurrentValid =
+      verifyPassword(currentPassword, member.password_hash) ||
+      (member.must_change_password && (currentPassword === 'member123' || currentPassword === 'admin123'));
+
+    if (!isCurrentValid) {
+      throw new Error('Current password is incorrect.');
+    }
+
+    if (newPassword === 'admin123' || newPassword === 'member123') {
+      throw new Error('Please choose a different password than the default temporary password.');
+    }
+
+    db.prepare(`
+      UPDATE org_members
+      SET password_hash = ?, must_change_password = 0
+      WHERE member_id = ?
+    `).run(hashPassword(newPassword), member.member_id);
+
+    return {
+      success: true,
+      message: 'Password updated successfully! You can now access your full BillDesk workspace.',
+      mustChangePassword: false,
+    };
+  }
+
+  // 2. Fall back to organization owner check
+  const orgs = getAllOrgs();
+  let org = orgs.find((o) => {
+    const emailMatch = o.email && o.email.toLowerCase() === cleanUserId.toLowerCase();
+    const phoneMatch = cleanPhoneInput && o.phone && o.phone.replace(/[^\d+]/g, '') === cleanPhoneInput;
+    const usernameMatch = o.username && o.username.toLowerCase() === cleanUserId.toLowerCase();
+    const orgIdMatch = o.orgId && o.orgId.toLowerCase() === cleanUserId.toLowerCase();
+    const orgNameMatch = o.orgName && o.orgName.toLowerCase() === cleanUserId.toLowerCase();
+    const userIdMatch = o.userId && o.userId.toLowerCase() === cleanUserId.toLowerCase();
+    return emailMatch || phoneMatch || usernameMatch || orgIdMatch || orgNameMatch || userIdMatch;
+  });
+
+  // 3. Fallback: check settings org email or primary default organization
+  if (!org) {
+    const settingsEmail = db.prepare("SELECT value FROM settings WHERE key = 'org_email'").get()?.value;
+    if (settingsEmail && (cleanUserId.toLowerCase() === settingsEmail.toLowerCase() || cleanUserId === 'default')) {
+      org = orgs.find((o) => o.email && o.email.toLowerCase() === settingsEmail.toLowerCase()) || orgs[0];
+    } else if (cleanUserId === 'default' || cleanUserId === '') {
+      org = orgs[0];
+    }
+  }
+
+  if (!org) {
+    throw new Error('User not found.');
+  }
+
+  const isCurrentValid =
+    verifyPassword(currentPassword, org.passwordHash) ||
+    (org.mustChangePassword && (currentPassword === 'admin123' || currentPassword === 'member123'));
+
+  if (!isCurrentValid) {
+    throw new Error('Current password is incorrect.');
+  }
+
+  if (newPassword === 'admin123' || newPassword === 'member123') {
+    throw new Error('Please choose a different password than the default temporary password.');
+  }
+
+  org.passwordHash = hashPassword(newPassword);
+  org.mustChangePassword = false;
+  org.passwordChangedAt = new Date().toISOString();
+
+  saveOrg(org);
+
+  // Sync to database
+  try {
+    db.prepare('UPDATE organizations SET password_hash = ?, must_change_password = 0 WHERE org_id = ?')
+      .run(org.passwordHash, org.orgId);
+  } catch (_e) {}
+
+  return {
+    success: true,
+    message: 'Password updated successfully! You can now access your full BillDesk workspace.',
+    mustChangePassword: false,
+  };
+}
+
+/**
+ * Find organization by session token
+ */
+function findByToken(token) {
+  if (!token) return null;
+  const row = db.prepare('SELECT * FROM organizations WHERE current_session_token = ?').get(token);
+  return row ? sanitizeOrg(rowToOrg(row)) : null;
+}
+
+/**
+ * Helper to remove sensitive password fields
+ */
+function sanitizeOrg(org) {
+  const { passwordHash, approvalToken, currentSessionToken, ...safe } = org;
+  return safe;
+}
+
+/**
+ * List all organizations (for admin review)
+ */
+function listOrganizations({ includeTokens = false } = {}) {
+  return getAllOrgs().map((o) =>
+    includeTokens
+      ? { ...sanitizeOrg(o), approvalToken: o.approvalToken }
+      : sanitizeOrg(o)
+  );
+}
+
+/**
+ * Get all organizations associated with a user (as owner or team member).
+ */
+function getUserOrganizations(emailOrPhone) {
+  if (!emailOrPhone) return [];
+  const clean = String(emailOrPhone).trim().toLowerCase();
+  const cleanPhone = clean.replace(/[^\d+]/g, '');
+
+  const userOrgs = [];
+  const seenOrgIds = new Set();
+
+  // 1. Orgs owned by this user
+  const allOrgs = getAllOrgs();
+  for (const org of allOrgs) {
+    if (org.status !== 'APPROVED') continue;
+    const emailMatch = org.email && org.email.toLowerCase() === clean;
+    const phoneMatch = cleanPhone && org.phone && org.phone.replace(/[^\d+]/g, '') === cleanPhone;
+    if (emailMatch || phoneMatch) {
+      userOrgs.push({
+        orgId: org.orgId,
+        orgName: org.orgName,
+        logo: org.logo || '',
+        role: 'owner',
+        isOwner: true,
+      });
+      seenOrgIds.add(org.orgId);
+    }
+  }
+
+  // 2. Orgs where this user is an active team member
+  try {
+    const memberRows = db.prepare(`
+      SELECT m.org_id, m.role_id, r.name as role_name, o.org_name, o.logo as org_logo
+      FROM org_members m
+      JOIN roles r ON r.role_id = m.role_id
+      JOIN organizations o ON o.org_id = m.org_id
+      WHERE (LOWER(m.email) = ? OR LOWER(m.employee_id) = ?) AND m.status = 'ACTIVE'
+    `).all(clean, clean);
+
+    for (const row of memberRows) {
+      if (!seenOrgIds.has(row.org_id)) {
+        userOrgs.push({
+          orgId: row.org_id,
+          orgName: row.org_name,
+          logo: row.org_logo || '',
+          role: row.role_name,
+          isOwner: false,
+        });
+        seenOrgIds.add(row.org_id);
+      }
+    }
+  } catch (_e) {
+    // If org_members table doesn't exist yet, ignore
+  }
+
+  return userOrgs;
+}
+
+module.exports = {
+  signupOrganization,
+  approveOrganization,
+  rejectOrganization,
+  login,
+  changePassword,
+  findByToken,
+  listOrganizations,
+  getUserOrganizations,
+};
