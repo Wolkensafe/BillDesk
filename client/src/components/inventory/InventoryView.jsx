@@ -13,7 +13,7 @@ import Modal from '../common/Modal';
 import { api } from '../../api';
 import { formatCurrency } from '../../utils/formatters';
 
-export default function InventoryView({ refreshTrigger }) {
+export default function InventoryView({ refreshTrigger, canDo = () => true }) {
   const [products, setProducts] = useState([]);
   const [movements, setMovements] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -194,9 +194,11 @@ export default function InventoryView({ refreshTrigger }) {
           </p>
         </div>
 
-        <button className="btn btn-primary" onClick={handleOpenAdd}>
-          <Plus size={16} /> Add Product
-        </button>
+        {canDo('inventory', 'create') && (
+          <button className="btn btn-primary" onClick={handleOpenAdd}>
+            <Plus size={16} /> Add Product
+          </button>
+        )}
       </div>
 
       {/* Tabs & Search Filter Card */}
@@ -210,12 +212,14 @@ export default function InventoryView({ refreshTrigger }) {
             >
               All Products ({products.length})
             </button>
-            <button
-              className={`btn btn-sm ${activeTab === 'movements' ? 'btn-primary' : 'btn-secondary'}`}
-              onClick={() => setActiveTab('movements')}
-            >
-              <History size={14} /> Movement Logs ({movements.length})
-            </button>
+            {canDo('inventory', 'view_movement_logs') && (
+              <button
+                className={`btn btn-sm ${activeTab === 'movements' ? 'btn-primary' : 'btn-secondary'}`}
+                onClick={() => setActiveTab('movements')}
+              >
+                <History size={14} /> Movement Logs ({movements.length})
+              </button>
+            )}
           </div>
 
           {/* Search Box */}
@@ -266,7 +270,7 @@ export default function InventoryView({ refreshTrigger }) {
               {loading && products.length === 0 ? (
                 <tr>
                   <td colSpan="7" style={{ textAlign: 'center', padding: '3.5rem', color: 'var(--text-muted)' }}>
-                    Loading products from Google Sheets...
+                    Loading products...
                   </td>
                 </tr>
               ) : products.length === 0 ? (
@@ -333,49 +337,59 @@ export default function InventoryView({ refreshTrigger }) {
                       <td style={{ textAlign: 'center' }}>
                         <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
                           {/* Quick +10 button */}
-                          <button
-                            type="button"
-                            className="quick-stock-btn plus"
-                            onClick={() => handleQuickStock(p, 10)}
-                            disabled={isQuickLoading}
-                            title="Add 10 to stock"
-                          >
-                            +10
-                          </button>
+                          {canDo('inventory', 'adjust_stock') && (
+                            <button
+                              type="button"
+                              className="quick-stock-btn plus"
+                              onClick={() => handleQuickStock(p, 10)}
+                              disabled={isQuickLoading}
+                              title="Add 10 to stock"
+                            >
+                              +10
+                            </button>
+                          )}
 
                           {/* Quick -1 button */}
-                          <button
-                            type="button"
-                            className="quick-stock-btn minus"
-                            onClick={() => handleQuickStock(p, -1)}
-                            disabled={isQuickLoading || p.stock_qty <= 0}
-                            title="Deduct 1 from stock"
-                          >
-                            -1
-                          </button>
+                          {canDo('inventory', 'adjust_stock') && (
+                            <button
+                              type="button"
+                              className="quick-stock-btn minus"
+                              onClick={() => handleQuickStock(p, -1)}
+                              disabled={isQuickLoading || p.stock_qty <= 0}
+                              title="Deduct 1 from stock"
+                            >
+                              -1
+                            </button>
+                          )}
 
-                          <div style={{ width: '1px', height: '16px', background: 'var(--border-light)', margin: '0 2px' }} />
+                          {canDo('inventory', 'adjust_stock') && (canDo('inventory', 'edit') || canDo('inventory', 'delete')) && (
+                            <div style={{ width: '1px', height: '16px', background: 'var(--border-light)', margin: '0 2px' }} />
+                          )}
 
                           {/* Edit button */}
-                          <button
-                            type="button"
-                            className="btn btn-icon btn-secondary btn-sm"
-                            onClick={() => handleOpenEdit(p)}
-                            title="Edit Product"
-                          >
-                            <Edit2 size={13} />
-                          </button>
+                          {canDo('inventory', 'edit') && (
+                            <button
+                              type="button"
+                              className="btn btn-icon btn-secondary btn-sm"
+                              onClick={() => handleOpenEdit(p)}
+                              title="Edit Product"
+                            >
+                              <Edit2 size={13} />
+                            </button>
+                          )}
 
                           {/* Delete button */}
-                          <button
-                            type="button"
-                            className="btn btn-icon btn-secondary btn-sm"
-                            onClick={() => handleDeleteProduct(p)}
-                            title="Delete Product"
-                            style={{ color: 'var(--color-danger)' }}
-                          >
-                            <Trash2 size={13} />
-                          </button>
+                          {canDo('inventory', 'delete') && (
+                            <button
+                              type="button"
+                              className="btn btn-icon btn-secondary btn-sm"
+                              onClick={() => handleDeleteProduct(p)}
+                              title="Delete Product"
+                              style={{ color: 'var(--color-danger)' }}
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>

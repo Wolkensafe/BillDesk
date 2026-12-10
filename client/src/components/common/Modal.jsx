@@ -18,10 +18,12 @@ export default function Modal({ isOpen, onClose, title, children, footer, size =
 
   if (!isOpen) return null;
 
+  const sizeClass = size === 'extra-large' || size === 'xl' ? 'extra-large' : size === 'large' ? 'large' : '';
+
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div
-        className={`modal-content ${size === 'large' ? 'large' : ''}`}
+        className={`modal-content ${sizeClass}`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-header">

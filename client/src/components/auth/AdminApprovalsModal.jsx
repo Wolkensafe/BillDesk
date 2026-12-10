@@ -88,7 +88,7 @@ export default function AdminApprovalsModal({ isOpen, onClose, onActionCompleted
                 Admin Approvals Portal
               </h2>
               <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', margin: 0 }}>
-                Notification target: <strong>wolkensafe@gmail.com</strong>
+                Notification target: <strong>contact@wolkensafe.com</strong>
               </p>
             </div>
           </div>

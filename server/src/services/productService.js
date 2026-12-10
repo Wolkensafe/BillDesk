@@ -1,5 +1,29 @@
 const { v4: uuidv4 } = require('uuid');
-const sheetService = require('./sheetService');
+const { createClient } = require('@supabase/supabase-js');
+const { SUPABASE_URL, SUPABASE_SECRET_KEY } = require('../config/supabaseConfig');
+const { getCurrentOrgId } = require('./sqlite');
+
+let supabase = null;
+function getClient() {
+  if (!supabase && SUPABASE_URL && SUPABASE_SECRET_KEY) {
+    supabase = createClient(SUPABASE_URL, SUPABASE_SECRET_KEY, { auth: { persistSession: false } });
+  }
+  if (!supabase) {
+    throw new Error('Supabase client is not configured. Please ensure NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY are set in .env.local');
+  }
+  return supabase;
+}
+
+function handleSupabaseError(error, context = '') {
+  if (!error) return;
+  if (error.code === 'PGRST205') {
+    throw new Error(`Table does not exist in Supabase yet. Please execute supabase/migrations/001_create_all_tables.sql in your Supabase SQL Editor.`);
+  }
+  if (error.code === '42703' || (error.message && error.message.includes('org_id'))) {
+    throw new Error(`Column 'org_id' is missing in Supabase. Please execute supabase/migrations/003_add_org_id_filtering.sql in your Supabase SQL Editor.`);
+  }
+  throw new Error(error.message || `Supabase error during ${context}`);
+}
 
 function formatProduct(row) {
   const stockQty = typeof row.stock_qty === 'number' ? row.stock_qty : parseFloat(row.stock_qty) || 0;
@@ -23,42 +47,45 @@ function formatProduct(row) {
 }
 
 async function getAllProducts() {
-  const rows = await sheetService.readTab('products');
-  return rows.map(formatProduct);
+  const orgId = getCurrentOrgId();
+  const { data, error } = await getClient().from('products').select('*').eq('org_id', orgId);
+  if (error) handleSupabaseError(error, 'fetching products');
+  return (data || []).map(formatProduct);
 }
 
 async function getProductById(productId) {
-  const products = await getAllProducts();
-  return (
-    products.find(
-      (p) => p.product_id.toLowerCase() === String(productId).toLowerCase().trim()
-    ) || null
-  );
+  const orgId = getCurrentOrgId();
+  const { data, error } = await getClient()
+    .from('products')
+    .select('*')
+    .eq('product_id', productId)
+    .eq('org_id', orgId)
+    .single();
+  if (error) {
+    if (error.code === 'PGRST116') return null; // not found
+    handleSupabaseError(error, `fetching product ${productId}`);
+  }
+  return formatProduct(data);
 }
 
 async function searchProducts(query) {
-  const products = await getAllProducts();
-  if (!query || !query.trim()) return products;
-
+  if (!query || !query.trim()) return getAllProducts();
+  const orgId = getCurrentOrgId();
   const q = query.toLowerCase().trim();
-  return products.filter(
-    (p) =>
-      p.product_id.toLowerCase().includes(q) ||
-      p.name.toLowerCase().includes(q)
-  );
+  const { data, error } = await getClient()
+    .from('products')
+    .select('*')
+    .eq('org_id', orgId)
+    .or(`product_id.ilike.%${q}%,name.ilike.%${q}%`);
+  if (error) handleSupabaseError(error, 'searching products');
+  return (data || []).map(formatProduct);
 }
 
 async function createProduct(data) {
-  const products = await getAllProducts();
-  const productId = data.product_id?.trim() || `PRD-${String(products.length + 1).padStart(4, '0')}`;
-
-  // Check duplicate
-  const exists = products.find((p) => p.product_id.toLowerCase() === productId.toLowerCase());
-  if (exists) {
-    throw new Error(`Product with ID '${productId}' already exists.`);
-  }
-
+  const orgId = getCurrentOrgId();
+  const productId = data.product_id?.trim() || undefined;
   const newProduct = {
+    org_id: orgId,
     product_id: productId,
     name: data.name?.trim() || '',
     unit: data.unit?.trim() || 'pcs',
@@ -69,33 +96,40 @@ async function createProduct(data) {
     hsn_code: data.hsn_code?.trim() || '',
     gst_rate: parseFloat(data.gst_rate) || 0,
   };
-
-  await sheetService.appendRow('products', newProduct);
-  if (newProduct.stock_qty > 0) {
-    await sheetService.appendRow('stock_movements', {
-      id: uuidv4(),
-      product_id: newProduct.product_id,
-      doc_id: 'INITIAL',
-      qty_change: newProduct.stock_qty,
-      reason: 'Initial stock entry',
-      created_at: new Date().toISOString(),
-    });
+  const { data: inserted, error } = await getClient().from('products').insert([newProduct]).select();
+  if (error) handleSupabaseError(error, 'creating product');
+  const insertedProduct = inserted && inserted[0] ? inserted[0] : newProduct;
+  if (insertedProduct.stock_qty > 0) {
+    await getClient().from('stock_movements').insert([
+      {
+        id: uuidv4(),
+        org_id: orgId,
+        product_id: insertedProduct.product_id,
+        doc_id: 'INITIAL',
+        qty_change: insertedProduct.stock_qty,
+        reason: 'Initial stock entry',
+        created_at: new Date().toISOString(),
+      },
+    ]);
   }
-
-  return formatProduct(newProduct);
+  return formatProduct(insertedProduct);
 }
 
 async function updateProduct(productId, data) {
-  const products = await getAllProducts();
-  const existing = products.find(
-    (p) => p.product_id.toLowerCase() === String(productId).toLowerCase().trim()
-  );
-
-  if (!existing) {
-    throw new Error(`Product '${productId}' not found.`);
+  const orgId = getCurrentOrgId();
+  const { data: existingArr, error: fetchErr } = await getClient()
+    .from('products')
+    .select('*')
+    .eq('product_id', productId)
+    .eq('org_id', orgId)
+    .single();
+  if (fetchErr) {
+    if (fetchErr.code === 'PGRST116') throw new Error(`Product '${productId}' not found.`);
+    handleSupabaseError(fetchErr, `fetching product ${productId}`);
   }
-
+  const existing = existingArr;
   const updated = {
+    org_id: orgId,
     product_id: existing.product_id,
     name: data.name !== undefined ? data.name.trim() : existing.name,
     unit: data.unit !== undefined ? data.unit.trim() : existing.unit,
@@ -107,80 +141,76 @@ async function updateProduct(productId, data) {
     gst_rate: data.gst_rate !== undefined && data.gst_rate !== '' ? parseFloat(data.gst_rate) : (existing.gst_rate || 0),
   };
 
-  await sheetService.updateRow('products', 'product_id', existing.product_id, updated);
+  const { error: updateErr } = await getClient()
+    .from('products')
+    .update(updated)
+    .eq('product_id', existing.product_id)
+    .eq('org_id', orgId);
+  if (updateErr) handleSupabaseError(updateErr, 'updating product');
 
-  // If stock was adjusted manually
   const diff = updated.stock_qty - existing.stock_qty;
   if (diff !== 0) {
     const movement = {
       id: uuidv4(),
+      org_id: orgId,
       product_id: existing.product_id,
       doc_id: 'MANUAL',
       qty_change: diff,
       reason: data.reason || (diff > 0 ? `Quick stock increase (+${diff})` : `Quick stock deduction (${diff})`),
       created_at: new Date().toISOString(),
     };
-
-    await sheetService.appendRow('stock_movements', movement);
+    await getClient().from('stock_movements').insert([movement]);
   }
 
-  return formatProduct({ ...updated, _rowIndex: existing._rowIndex });
+  return formatProduct(updated);
 }
 
 async function deleteProduct(productId) {
-  const products = await getAllProducts();
-  const existing = products.find(
-    (p) => p.product_id.toLowerCase() === String(productId).toLowerCase().trim()
-  );
-
-  if (!existing) {
-    throw new Error(`Product '${productId}' not found.`);
-  }
-
-  await sheetService.deleteRow('products', 'product_id', existing.product_id);
+  const orgId = getCurrentOrgId();
+  const { error } = await getClient().from('products').delete().eq('product_id', productId).eq('org_id', orgId);
+  if (error) handleSupabaseError(error, 'deleting product');
   return { success: true, deletedProductId: productId };
 }
 
 async function adjustStock(productId, qtyChange, reason, docId = '') {
-  const products = await getAllProducts();
-  const product = products.find(
-    (p) => p.product_id.toLowerCase() === String(productId).toLowerCase().trim()
-  );
-
-  if (!product) {
-    throw new Error(`Product '${productId}' not found for stock adjustment.`);
-  }
-
+  const orgId = getCurrentOrgId();
+  const { data: product, error: fetchErr } = await getClient()
+    .from('products')
+    .select('*')
+    .eq('product_id', productId)
+    .eq('org_id', orgId)
+    .single();
+  if (fetchErr) handleSupabaseError(fetchErr, 'fetching product for stock adjustment');
   const newStock = product.stock_qty + qtyChange;
   const updated = {
-    product_id: product.product_id,
-    name: product.name,
-    unit: product.unit,
-    price: product.price,
+    ...product,
     stock_qty: newStock,
-    min_stock: product.min_stock,
-    description: product.description || '',
-    hsn_code: product.hsn_code || '',
-    gst_rate: product.gst_rate !== undefined ? product.gst_rate : 18,
   };
-
-  await sheetService.updateRow('products', 'product_id', product.product_id, updated);
-  await sheetService.appendRow('stock_movements', {
-    id: uuidv4(),
-    product_id: product.product_id,
-    doc_id: docId || '',
-    qty_change: qtyChange,
-    reason: reason || 'Stock adjustment',
-    created_at: new Date().toISOString(),
-  });
-
+  const { error: updateErr } = await getClient()
+    .from('products')
+    .update({ stock_qty: newStock })
+    .eq('product_id', productId)
+    .eq('org_id', orgId);
+  if (updateErr) handleSupabaseError(updateErr, 'updating stock');
+  await getClient().from('stock_movements').insert([
+    {
+      id: uuidv4(),
+      org_id: orgId,
+      product_id: productId,
+      doc_id: docId || '',
+      qty_change: qtyChange,
+      reason: reason || 'Stock adjustment',
+      created_at: new Date().toISOString(),
+    },
+  ]);
   return { product: formatProduct(updated) };
 }
 
 async function getStockMovements(productId = null) {
-  const rows = await sheetService.readTab('stock_movements');
-
-  const formatted = rows.map((r) => ({
+  const orgId = getCurrentOrgId();
+  const { data, error } = await getClient().from('stock_movements').select('*').eq('org_id', orgId);
+  if (error) handleSupabaseError(error, 'fetching stock movements');
+  const formatted = (data || []).map((r) => ({
     id: r.id,
     product_id: r.product_id,
     doc_id: r.doc_id,
@@ -188,13 +218,11 @@ async function getStockMovements(productId = null) {
     reason: r.reason,
     created_at: r.created_at,
   }));
-
   if (productId) {
-    return formatted.filter(
-      (m) => String(m.product_id).toLowerCase() === String(productId).toLowerCase().trim()
-    );
+    return formatted
+      .filter((m) => String(m.product_id).toLowerCase() === String(productId).toLowerCase().trim())
+      .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
   }
-
   return formatted.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
 }
 

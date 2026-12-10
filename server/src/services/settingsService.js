@@ -1,9 +1,9 @@
 const sheetService = require('./sheetService');
 
 const DEFAULT_SETTINGS = {
-  org_name: 'Your Company Name',
-  org_address: 'Street, City, State, PIN, Country',
-  org_gstin: 'your GSTIN',
+  org_name: '',
+  org_address: '',
+  org_gstin: '',
   org_state: 'Delhi',
   org_phone: '',
   org_email: '',
@@ -33,7 +33,16 @@ async function updateSetting(key, value) {
   const cleanKey = String(key || '').trim();
   const cleanVal = value !== undefined && value !== null ? String(value) : '';
 
-  await sheetService.appendRow('settings', { key: cleanKey, value: cleanVal });
+  // Check if setting already exists
+  const rows = await sheetService.readTab('settings');
+  const existing = (rows || []).find((r) => String(r.key || '').trim() === cleanKey);
+
+  if (existing) {
+    await sheetService.updateRow('settings', 'key', cleanKey, { key: cleanKey, value: cleanVal });
+  } else {
+    await sheetService.appendRow('settings', { key: cleanKey, value: cleanVal });
+  }
+
   return { key: cleanKey, value: cleanVal };
 }
 

@@ -8,15 +8,18 @@
     "start": "node src/index.js",
     "dev": "node --watch src/index.js",
     "test:foundation": "node test/db-foundation.test.js",
-    "test:sheets": "node test-sheets.js",
-    "setup:tabs": "node setup-tabs.js"
+    "test:rbac": "node test/rbac.test.js && node test/rbac-api.test.js",
+    "test:flows": "node test/rbac-flows.test.js",
+    "test:e2e": "node test/e2e-production.test.js",
+    "test": "npm run test:foundation && npm run test:rbac && npm run test:flows && npm run test:e2e"
   },
   "dependencies": {
+    "@supabase/server": "^1.9.2",
+    "@supabase/supabase-js": "^2.119.0",
     "better-sqlite3": "^13.0.3",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
-    "googleapis": "^144.0.0",
     "nodemailer": "^10.0.13",
     "puppeteer-core": "^25.12.0",
     "uuid": "^11.1.0"

@@ -1,7 +1,10 @@
 const nodemailer = require('nodemailer');
 require('dotenv').config();
 
-const ADMIN_EMAIL = process.env.ADMIN_EMAIL || 'wolkensafe@gmail.com';
+const PROVISIONING_EMAIL = process.env.PROVISIONING_EMAIL || 'contact@wolkensafe.com';
+const ADMIN_EMAIL = (process.env.ADMIN_EMAIL && process.env.ADMIN_EMAIL.toLowerCase() !== 'wolkensafe@gmail.com')
+  ? process.env.ADMIN_EMAIL
+  : PROVISIONING_EMAIL;
 const APP_URL = process.env.APP_URL || 'http://localhost:3002';
 const API_URL = process.env.API_URL || 'http://localhost:5050';
 
@@ -28,90 +31,57 @@ function getTransporter() {
 }
 
 /**
- * Send organization signup approval request to admin (wolkensafe@gmail.com)
+ * Send organization signup approval request to admin (contact@wolkensafe.com)
+ * Format:
+ *   Hey
+ *   Mr. [User Name] from [Organization Name] wants to join Bill desk.
+ *   [Approve button] , [Reject button]
+ *   Thanks
+ *   Team WolkenSafe
  */
 async function sendApprovalRequestEmail(org) {
   const approveUrl = `${API_URL}/api/auth/approve?token=${encodeURIComponent(org.approvalToken)}`;
   const rejectUrl = `${API_URL}/api/auth/reject?token=${encodeURIComponent(org.approvalToken)}`;
 
-  const subject = `🔔 [BillDesk] New Organization Approval Request: ${org.orgName}`;
+  const userName = org.contactName || org.username || org.userId || 'User';
+  const orgName = org.orgName || 'Organization';
+
+  const subject = `🔔 [BillDesk] Join Request: Mr. ${userName} from ${orgName}`;
+
+  const text = `Hey
+
+Mr. ${userName} from ${orgName} wants to join Bill desk.
+
+Approve: ${approveUrl}
+Reject: ${rejectUrl}
+
+Thanks
+Team WolkenSafe`;
+
   const html = `
-    <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 8px; background-color: #ffffff;">
-      <div style="text-align: center; padding-bottom: 20px; border-bottom: 2px solid #3b82f6;">
-        <h1 style="color: #1e293b; margin: 0; font-size: 24px;">BillDesk Organization Approval</h1>
-        <p style="color: #64748b; margin: 5px 0 0 0; font-size: 14px;">A new organization has registered and requires your approval.</p>
+    <div style="font-family: Arial, sans-serif; max-width: 540px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 8px; background-color: #ffffff; color: #1e293b; line-height: 1.6;">
+      <p style="font-size: 16px; margin: 0 0 16px 0;">Hey</p>
+      <p style="font-size: 16px; margin: 0 0 24px 0;">
+        Mr. <strong>${userName}</strong> from <strong>${orgName}</strong> wants to join Bill desk.
+      </p>
+
+      <div style="margin: 28px 0;">
+        <a href="${approveUrl}" style="background-color: #10b981; color: #ffffff; padding: 12px 28px; text-decoration: none; border-radius: 6px; font-weight: bold; font-size: 14px; display: inline-block; margin-right: 12px; box-shadow: 0 2px 4px rgba(16, 185, 129, 0.3);">
+          Approve
+        </a>
+        <a href="${rejectUrl}" style="background-color: #ef4444; color: #ffffff; padding: 12px 28px; text-decoration: none; border-radius: 6px; font-weight: bold; font-size: 14px; display: inline-block; box-shadow: 0 2px 4px rgba(239, 68, 68, 0.3);">
+          Reject
+        </a>
       </div>
 
-      <div style="padding: 20px 0;">
-        <h3 style="color: #334155; margin-top: 0;">Organization Details:</h3>
-        <table style="width: 100%; border-collapse: collapse; font-size: 14px; margin-bottom: 20px;">
-          <tr>
-            <td style="padding: 8px 12px; background-color: #f8fafc; font-weight: bold; width: 140px; border-bottom: 1px solid #e2e8f0;">Organization:</td>
-            <td style="padding: 8px 12px; border-bottom: 1px solid #e2e8f0;">${org.orgName}</td>
-          </tr>
-          ${org.username ? `
-          <tr>
-            <td style="padding: 8px 12px; background-color: #f8fafc; font-weight: bold; border-bottom: 1px solid #e2e8f0;">Username:</td>
-            <td style="padding: 8px 12px; border-bottom: 1px solid #e2e8f0;"><strong>${org.username}</strong></td>
-          </tr>` : ''}
-          ${org.logo ? `
-          <tr>
-            <td style="padding: 8px 12px; background-color: #f8fafc; font-weight: bold; border-bottom: 1px solid #e2e8f0;">Logo:</td>
-            <td style="padding: 8px 12px; border-bottom: 1px solid #e2e8f0;"><img src="${org.logo}" alt="Logo" style="max-height: 48px; max-width: 140px; object-fit: contain; border-radius: 4px; border: 1px solid #e2e8f0; padding: 2px;" /></td>
-          </tr>` : ''}
-          <tr>
-            <td style="padding: 8px 12px; background-color: #f8fafc; font-weight: bold; border-bottom: 1px solid #e2e8f0;">Contact Person:</td>
-            <td style="padding: 8px 12px; border-bottom: 1px solid #e2e8f0;">${org.contactName || org.username || 'N/A'}</td>
-          </tr>
-          <tr>
-            <td style="padding: 8px 12px; background-color: #f8fafc; font-weight: bold; border-bottom: 1px solid #e2e8f0;">Email:</td>
-            <td style="padding: 8px 12px; border-bottom: 1px solid #e2e8f0;"><a href="mailto:${org.email}">${org.email}</a></td>
-          </tr>
-          <tr>
-            <td style="padding: 8px 12px; background-color: #f8fafc; font-weight: bold; border-bottom: 1px solid #e2e8f0;">Phone:</td>
-            <td style="padding: 8px 12px; border-bottom: 1px solid #e2e8f0;">${org.phone}</td>
-          </tr>
-          ${org.address ? `
-          <tr>
-            <td style="padding: 8px 12px; background-color: #f8fafc; font-weight: bold; border-bottom: 1px solid #e2e8f0;">Address:</td>
-            <td style="padding: 8px 12px; border-bottom: 1px solid #e2e8f0;">${org.address}</td>
-          </tr>` : ''}
-          ${org.gstin ? `
-          <tr>
-            <td style="padding: 8px 12px; background-color: #f8fafc; font-weight: bold; border-bottom: 1px solid #e2e8f0;">GSTIN:</td>
-            <td style="padding: 8px 12px; border-bottom: 1px solid #e2e8f0;">${org.gstin}</td>
-          </tr>` : ''}
-          <tr>
-            <td style="padding: 8px 12px; background-color: #f8fafc; font-weight: bold; border-bottom: 1px solid #e2e8f0;">Registered At:</td>
-            <td style="padding: 8px 12px; border-bottom: 1px solid #e2e8f0;">${new Date().toLocaleString()}</td>
-          </tr>
-        </table>
-
-        <div style="background-color: #eff6ff; border-left: 4px solid #3b82f6; padding: 12px 16px; border-radius: 4px; margin-bottom: 24px;">
-          <p style="margin: 0; color: #1e40af; font-size: 13px;">
-            <strong>Default Credentials upon approval:</strong><br>
-            • User ID: <strong>${org.phone}</strong> or <strong>${org.email}</strong><br>
-            • Password: <strong>admin123</strong> (User must change on first login)
-          </p>
-        </div>
-
-        <div style="text-align: center; margin: 30px 0;">
-          <a href="${approveUrl}" style="background-color: #10b981; color: white; padding: 12px 28px; text-decoration: none; border-radius: 6px; font-weight: bold; font-size: 15px; display: inline-block; margin-right: 12px; box-shadow: 0 2px 4px rgba(16, 185, 129, 0.3);">
-            ✅ Approve Organization
-          </a>
-          <a href="${rejectUrl}" style="background-color: #ef4444; color: white; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: bold; font-size: 15px; display: inline-block;">
-            ❌ Reject
-          </a>
-        </div>
-
-        <p style="font-size: 12px; color: #94a3b8; text-align: center; margin-top: 15px;">
-          Direct Approval URL:<br>
-          <a href="${approveUrl}" style="color: #3b82f6; word-break: break-all;">${approveUrl}</a>
-        </p>
+      <div style="margin-top: 24px;">
+        <p style="margin: 0; font-size: 15px;">Thanks</p>
+        <p style="margin: 4px 0 0 0; font-size: 15px; font-weight: bold; color: #0f172a;">Team WolkenSafe</p>
       </div>
 
-      <div style="border-top: 1px solid #e2e8f0; padding-top: 16px; font-size: 12px; color: #94a3b8; text-align: center;">
-        BillDesk Automated Multi-Tenant Onboarding System
+      <div style="margin-top: 24px; padding-top: 14px; border-top: 1px solid #f1f5f9; font-size: 12px; color: #94a3b8;">
+        <p style="margin: 0 0 4px 0;">Email: ${org.email || 'N/A'} | Phone: ${org.phone || 'N/A'} | Org ID: ${org.orgId || 'N/A'}</p>
+        <p style="margin: 4px 0 0 0;">Direct links: <a href="${approveUrl}" style="color: #10b981;">Approve</a> | <a href="${rejectUrl}" style="color: #ef4444;">Reject</a></p>
       </div>
     </div>
   `;
@@ -120,8 +90,9 @@ async function sendApprovalRequestEmail(org) {
     to: ADMIN_EMAIL,
     subject,
     html,
+    text,
     action: 'APPROVAL_REQUEST',
-    metadata: { orgId: org.orgId, orgName: org.orgName, approveUrl },
+    metadata: { orgId: org.orgId, orgName, userName, approveUrl, rejectUrl },
   });
 }
 
@@ -193,21 +164,27 @@ async function sendOrganizationApprovedEmail(org) {
 /**
  * Deliver email via SMTP if configured, or print formatted preview in console
  */
-async function deliverEmail({ to, subject, html, action, metadata }) {
+async function deliverEmail({ to, subject, html, text, action, metadata }) {
   const client = getTransporter();
 
   console.log(`\n======================================================`);
   console.log(`📧 [EMAIL NOTIFICATION] -> ${to}`);
   console.log(`📌 Subject: ${subject}`);
+  if (text) {
+    console.log(`📄 Message:\n${text}`);
+  }
   if (metadata && metadata.approveUrl) {
     console.log(`🔗 1-Click Approve Link:\n👉 ${metadata.approveUrl}`);
+  }
+  if (metadata && metadata.rejectUrl) {
+    console.log(`🔗 1-Click Reject Link:\n👉 ${metadata.rejectUrl}`);
   }
   console.log(`======================================================\n`);
 
   if (client) {
     try {
       const from = process.env.SMTP_FROM || `"BillDesk" <${process.env.SMTP_USER}>`;
-      const info = await client.sendMail({ from, to, subject, html });
+      const info = await client.sendMail({ from, to, subject, html, text });
       console.log(`✅ Real email delivered to ${to} (MessageId: ${info.messageId})`);
       return { success: true, messageId: info.messageId, delivered: true };
     } catch (err) {

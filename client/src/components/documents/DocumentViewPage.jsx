@@ -5,6 +5,7 @@ import {
   ArrowRightCircle,
   CheckCircle,
   AlertCircle,
+  XCircle,
 } from 'lucide-react';
 import { api } from '../../api';
 import { formatCurrency, numberToWordsINR } from '../../utils/formatters';
@@ -13,6 +14,7 @@ export default function DocumentViewPage({
   documentId,
   onBack,
   onDocUpdated,
+  canDo = () => true,
 }) {
   const [doc, setDoc] = useState(null);
   const [settings, setSettings] = useState(null);
@@ -81,8 +83,42 @@ export default function DocumentViewPage({
     }
   }
 
+  async function handleCancelInvoice() {
+    if (!doc) return;
+    const confirmed = window.confirm(
+      `Are you sure you want to cancel Invoice ${doc.doc_no}?\n\nThis will mark the invoice as CANCELLED and restore the deducted items back to inventory stock. The invoice number will remain locked and not be reused.`
+    );
+    if (!confirmed) return;
+
+    setActionLoading(true);
+    try {
+      await api.updateDocumentStatus(doc.doc_id, 'CANCELLED');
+      await loadDocumentAndSettings();
+      if (onDocUpdated) onDocUpdated();
+    } catch (err) {
+      alert(`Failed to cancel invoice: ${err.message}`);
+    } finally {
+      setActionLoading(false);
+    }
+  }
+
   function handlePrint() {
-    window.print();
+    const originalTitle = document.title;
+    try {
+      const biller = (doc?.customer_name || 'Customer')
+        .replace(/[^a-zA-Z0-9_\-\s]/g, '')
+        .trim()
+        .replace(/\s+/g, '_');
+      const today = new Date().toISOString().split('T')[0];
+      const customFilename = `${biller}_${today}`;
+      document.title = customFilename;
+      window.print();
+    } finally {
+      // Restore page title after printing dialogue closes
+      setTimeout(() => {
+        document.title = originalTitle;
+      }, 1000);
+    }
   }
 
   if (loading) {
@@ -111,13 +147,38 @@ export default function DocumentViewPage({
   const isEstimate = doc.doc_type === 'ESTIMATE';
 
   // Organization settings & fallback placeholders
+  // Priority: 1. settings from DB (if customized), 2. current logged-in org from localStorage, 3. settings defaults
+  const savedOrg = (() => {
+    try {
+      const raw = localStorage.getItem('billdesk_org');
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  })();
+
   const brandColor = settings?.brand_color?.trim() || '#0B2F93';
-  const orgName = settings?.org_name?.trim() || 'Your Company Name';
-  const orgAddress = settings?.org_address?.trim() || 'Street, City, State, PIN, Country';
-  const orgGstin = settings?.org_gstin?.trim() || 'Your GSTIN';
+  const orgName =
+    (settings?.org_name && settings.org_name.trim() !== 'Your Company Name' && settings.org_name.trim()) ||
+    savedOrg?.orgName?.trim() ||
+    settings?.org_name?.trim() ||
+    'BillDesk';
+
+  const orgAddress =
+    (settings?.org_address && settings.org_address.trim() !== 'Street, City, State, PIN, Country' && settings.org_address.trim()) ||
+    savedOrg?.address?.trim() ||
+    settings?.org_address?.trim() ||
+    '';
+
+  const orgGstin =
+    (settings?.org_gstin && settings.org_gstin.trim().toLowerCase() !== 'your gstin' && settings.org_gstin.trim()) ||
+    savedOrg?.gstin?.trim() ||
+    settings?.org_gstin?.trim() ||
+    '';
+
   const orgState = settings?.org_state?.trim() || 'Delhi';
-  const orgPhone = settings?.org_phone?.trim();
-  const orgEmail = settings?.org_email?.trim();
+  const orgPhone = settings?.org_phone?.trim() || savedOrg?.phone?.trim() || '';
+  const orgEmail = settings?.org_email?.trim() || savedOrg?.email?.trim() || '';
   const logoUrl =
     settings?.logo_url && (settings.logo_url.startsWith('http') || settings.logo_url.startsWith('data:'))
       ? settings.logo_url
@@ -142,6 +203,10 @@ export default function DocumentViewPage({
   const cgstAmount = doc.cgst !== undefined ? doc.cgst : (isInterState ? 0 : (doc.tax_amount || 0) / 2);
   const sgstAmount = doc.sgst !== undefined ? doc.sgst : (isInterState ? 0 : (doc.tax_amount || 0) / 2);
   const igstAmount = doc.igst !== undefined ? doc.igst : (isInterState ? (doc.tax_amount || 0) : 0);
+  const totalTax = isInterState ? igstAmount : (cgstAmount + sgstAmount);
+  const baseSubtotal = doc.taxable_amount !== undefined 
+    ? doc.taxable_amount 
+    : Math.max(0, Math.round(((doc.total || subtotal) - totalTax) * 100) / 100);
 
   const balanceDue =
     doc.balance_due !== undefined
@@ -169,7 +234,7 @@ export default function DocumentViewPage({
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
-          {isEstimate && doc.status !== 'CONVERTED' && (
+          {isEstimate && doc.status !== 'CONVERTED' && canDo('estimates', 'convert_to_invoice') && (
             <button
               type="button"
               className="btn btn-success"
@@ -180,7 +245,7 @@ export default function DocumentViewPage({
             </button>
           )}
 
-          {isInvoice && (
+          {isInvoice && doc.status !== 'CANCELLED' && canDo('invoices', 'mark_paid') && (
             <button
               type="button"
               className={`btn ${doc.status === 'PAID' ? 'btn-secondary' : 'btn-success'}`}
@@ -190,6 +255,24 @@ export default function DocumentViewPage({
               <CheckCircle size={16} />
               {doc.status === 'PAID' ? 'Mark as Pending' : 'Mark as Paid'}
             </button>
+          )}
+
+          {isInvoice && doc.status !== 'CANCELLED' && canDo('invoices', 'edit') && (
+            <button
+              type="button"
+              className="btn btn-danger"
+              onClick={handleCancelInvoice}
+              disabled={actionLoading}
+              title="Cancel invoice and restore stock"
+            >
+              <XCircle size={16} /> Cancel Invoice
+            </button>
+          )}
+
+          {doc.status === 'CANCELLED' && (
+            <span className="badge badge-cancelled" style={{ fontSize: '0.9rem', display: 'flex', alignItems: 'center', gap: '4px' }}>
+              <XCircle size={16} /> CANCELLED
+            </span>
           )}
 
           <button
@@ -207,13 +290,25 @@ export default function DocumentViewPage({
       {/* Clean Printable Invoice Document — Matching Reference Design */}
       <div className="printable-sheet-wrapper">
         <div className="ref-invoice-sheet" id="printable-invoice">
+          {doc.status === 'CANCELLED' && (
+            <div className="invoice-cancelled-watermark" aria-hidden="true">
+              CANCELLED
+            </div>
+          )}
           
           {/* 1. TOP BAND in brand color with white text */}
           <div className="ref-top-band" style={{ backgroundColor: brandColor }}>
             <div className="ref-top-band-left">
-              <h1 className="ref-word-invoice">
-                {doc.doc_type === 'INVOICE' ? 'INVOICE' : doc.doc_type}
-              </h1>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                <h1 className="ref-word-invoice">
+                  {doc.doc_type === 'INVOICE' ? 'INVOICE' : doc.doc_type}
+                </h1>
+                {doc.status === 'CANCELLED' && (
+                  <span style={{ color: '#fca5a5', fontSize: '0.875rem', fontWeight: 800, letterSpacing: '0.08em' }}>
+                    (CANCELLED)
+                  </span>
+                )}
+              </div>
             </div>
 
             <div className="ref-top-band-right">
@@ -223,7 +318,7 @@ export default function DocumentViewPage({
                 </div>
               )}
               <div className="ref-org-name">{orgName}</div>
-              <div className="ref-org-address">{orgAddress}</div>
+              {orgAddress && <div className="ref-org-address">{orgAddress}</div>}
               {(orgPhone || orgEmail) && (
                 <div className="ref-org-contact">
                   {orgPhone && <span>Ph: {orgPhone}</span>}
@@ -231,15 +326,7 @@ export default function DocumentViewPage({
                   {orgEmail && <span>{orgEmail}</span>}
                 </div>
               )}
-              <div className="ref-org-gstin">GSTIN: {orgGstin}</div>
-            </div>
-          </div>
-
-          {/* 2. LIGHT-TINTED STRIP with right-aligned BALANCE DUE */}
-          <div className="ref-balance-strip">
-            <div className="ref-balance-content">
-              <span className="ref-balance-label">BALANCE DUE</span>
-              <span className="ref-balance-value">{formatCurrency(balanceDue)}</span>
+              {orgGstin && <div className="ref-org-gstin">GSTIN: {orgGstin}</div>}
             </div>
           </div>
 
@@ -266,71 +353,118 @@ export default function DocumentViewPage({
               )}
             </div>
 
-            {/* Right: Invoice Meta Block */}
+            {/* Right: Invoice Meta Block (clean definition list layout to guarantee alignment) */}
             <div className="ref-meta-col">
-              <table className="ref-meta-table">
-                <tbody>
-                  <tr>
-                    <td className="ref-meta-key">Invoice#</td>
-                    <td className="ref-meta-val bold">{doc.doc_no}</td>
-                  </tr>
-                  <tr>
-                    <td className="ref-meta-key">Invoice Date</td>
-                    <td className="ref-meta-val">{doc.doc_date || 'N/A'}</td>
-                  </tr>
-                  <tr>
-                    <td className="ref-meta-key">Terms</td>
-                    <td className="ref-meta-val">{doc.terms || 'Due on Receipt'}</td>
-                  </tr>
-                  <tr>
-                    <td className="ref-meta-key">Due Date</td>
-                    <td className="ref-meta-val">{doc.due_date || doc.doc_date || 'N/A'}</td>
-                  </tr>
-                  <tr>
-                    <td className="ref-meta-key">Place of Supply</td>
-                    <td className="ref-meta-val">{placeOfSupply}</td>
-                  </tr>
-                </tbody>
-              </table>
+              <div className="ref-meta-list">
+                <div className="ref-meta-row">
+                  <span className="ref-meta-label">Invoice#</span>
+                  <span className="ref-meta-value bold">{doc.doc_no || 'N/A'}</span>
+                </div>
+                <div className="ref-meta-row">
+                  <span className="ref-meta-label">Invoice Date</span>
+                  <span className="ref-meta-value">{doc.doc_date || 'N/A'}</span>
+                </div>
+                <div className="ref-meta-row">
+                  <span className="ref-meta-label">Terms</span>
+                  <span className="ref-meta-value">{doc.terms || 'Due on Receipt'}</span>
+                </div>
+                <div className="ref-meta-row">
+                  <span className="ref-meta-label">Due Date</span>
+                  <span className="ref-meta-value">{doc.due_date || doc.doc_date || 'N/A'}</span>
+                </div>
+                <div className="ref-meta-row">
+                  <span className="ref-meta-label">Place of Supply</span>
+                  <span className="ref-meta-value">{placeOfSupply || 'N/A'}</span>
+                </div>
+              </div>
             </div>
           </div>
 
-          {/* 5. ITEMS TABLE: # | Item & Description | HSN | Amount */}
+          {/* 5. ITEMS TABLE: # | Item & Description | HSN | Qty | Rate | GST | Base Price | CGST | SGST | Amount */}
           <div className="ref-table-wrapper">
             <table className="ref-items-table">
               <thead>
                 <tr>
-                  <th style={{ width: '6%', textAlign: 'center' }}>#</th>
-                  <th style={{ width: '56%' }}>Item & Description</th>
-                  <th style={{ width: '16%', textAlign: 'center' }}>HSN</th>
-                  <th style={{ width: '22%', textAlign: 'right' }}>Amount</th>
+                  <th style={{ width: '4%', textAlign: 'center' }}>#</th>
+                  <th style={{ width: isInterState ? '26%' : '22%' }}>Item & Description</th>
+                  <th style={{ width: '9%', textAlign: 'center' }}>HSN</th>
+                  <th style={{ width: '6%', textAlign: 'center' }}>Qty</th>
+                  <th style={{ width: '10%', textAlign: 'right' }}>Price</th>
+                  <th style={{ width: '6%', textAlign: 'center' }}>GST</th>
+                  <th style={{ width: '12%', textAlign: 'right' }}>Base Price</th>
+                  {isInterState ? (
+                    <th style={{ width: '13%', textAlign: 'right' }}>IGST</th>
+                  ) : (
+                    <>
+                      <th style={{ width: '11%', textAlign: 'right' }}>CGST</th>
+                      <th style={{ width: '11%', textAlign: 'right' }}>SGST</th>
+                    </>
+                  )}
+                  <th style={{ width: '15%', textAlign: 'right' }}>Total</th>
                 </tr>
               </thead>
               <tbody>
                 {doc.items && doc.items.length > 0 ? (
-                  doc.items.map((item, idx) => (
-                    <tr key={item.id || idx}>
-                      <td style={{ textAlign: 'center', color: '#64748b' }}>{idx + 1}</td>
-                      <td>
-                        <div className="ref-item-name">{item.product_name}</div>
-                        {item.description && (
-                          <div className="ref-item-desc">{item.description}</div>
+                  doc.items.map((item, idx) => {
+                    const lineTotal = item.line_total || (item.qty * item.unit_price) || 0;
+                    const itemGst = item.gst_rate !== undefined ? item.gst_rate : (doc.tax_pct || 18);
+                    const itemTax = lineTotal * (itemGst / 100);
+                    const itemBase = Math.round((lineTotal - itemTax) * 100) / 100;
+                    const halfRate = (itemGst / 2).toFixed(itemGst % 2 === 0 ? 0 : 1);
+                    const itemCgst = isInterState ? 0 : Math.round((itemTax / 2) * 100) / 100;
+                    const itemSgst = isInterState ? 0 : Math.round((itemTax - itemCgst) * 100) / 100;
+                    const itemIgst = isInterState ? Math.round(itemTax * 100) / 100 : 0;
+
+                    return (
+                      <tr key={item.id || idx}>
+                        <td style={{ textAlign: 'center', color: '#64748b' }}>{idx + 1}</td>
+                        <td>
+                          <div className="ref-item-name">{item.product_name}</div>
+                          {item.description && (
+                            <div className="ref-item-desc">{item.description}</div>
+                          )}
+                        </td>
+                        <td style={{ textAlign: 'center', fontFamily: 'monospace', fontSize: '0.82rem', color: '#475569' }}>
+                          {item.hsn_code || '—'}
+                        </td>
+                        <td style={{ textAlign: 'center', fontSize: '0.88rem', color: '#334155' }}>
+                          {item.qty} {item.unit || ''}
+                        </td>
+                        <td style={{ textAlign: 'right', fontSize: '0.88rem', color: '#334155' }}>
+                          {formatCurrency(item.unit_price)}
+                        </td>
+                        <td style={{ textAlign: 'center', fontSize: '0.85rem', fontWeight: 600, color: '#475569' }}>
+                          {itemGst}%
+                        </td>
+                        <td style={{ textAlign: 'right' }}>
+                          <div style={{ fontWeight: 600, color: '#334155', fontSize: '0.88rem' }}>{formatCurrency(itemBase)}</div>
+                        </td>
+                        {isInterState ? (
+                          <td style={{ textAlign: 'right' }}>
+                            <div style={{ fontWeight: 600, color: '#334155', fontSize: '0.88rem' }}>{formatCurrency(itemIgst)}</div>
+                            <div style={{ fontSize: '0.7rem', color: '#64748b' }}>{itemGst}%</div>
+                          </td>
+                        ) : (
+                          <>
+                            <td style={{ textAlign: 'right' }}>
+                              <div style={{ fontWeight: 600, color: '#334155', fontSize: '0.88rem' }}>{formatCurrency(itemCgst)}</div>
+                              <div style={{ fontSize: '0.7rem', color: '#64748b' }}>{halfRate}%</div>
+                            </td>
+                            <td style={{ textAlign: 'right' }}>
+                              <div style={{ fontWeight: 600, color: '#334155', fontSize: '0.88rem' }}>{formatCurrency(itemSgst)}</div>
+                              <div style={{ fontSize: '0.7rem', color: '#64748b' }}>{halfRate}%</div>
+                            </td>
+                          </>
                         )}
-                      </td>
-                      <td style={{ textAlign: 'center', fontFamily: 'monospace', fontSize: '0.82rem', color: '#475569' }}>
-                        {item.hsn_code || '—'}
-                      </td>
-                      <td style={{ textAlign: 'right' }}>
-                        <div className="ref-item-amount">{formatCurrency(item.line_total)}</div>
-                        <div className="ref-item-breakdown">
-                          {item.qty} {item.unit || 'unit'} × {formatCurrency(item.unit_price)}
-                        </div>
-                      </td>
-                    </tr>
-                  ))
+                        <td style={{ textAlign: 'right' }}>
+                          <div className="ref-item-amount">{formatCurrency(lineTotal)}</div>
+                        </td>
+                      </tr>
+                    );
+                  })
                 ) : (
                   <tr>
-                    <td colSpan="4" style={{ textAlign: 'center', padding: '2rem', color: '#94a3b8' }}>
+                    <td colSpan={isInterState ? 8 : 9} style={{ textAlign: 'center', padding: '2rem', color: '#94a3b8' }}>
                       No items recorded.
                     </td>
                   </tr>
@@ -354,8 +488,8 @@ export default function DocumentViewPage({
 
             <div className="ref-footer-right">
               <div className="ref-summary-row">
-                <span>Sub Total</span>
-                <span>{formatCurrency(subtotal)}</span>
+                <span>Total Base Price</span>
+                <span>{formatCurrency(baseSubtotal)}</span>
               </div>
 
               {discountAmount > 0 && (
@@ -365,29 +499,11 @@ export default function DocumentViewPage({
                 </div>
               )}
 
-              {/* Tax rows: show CGST + SGST if same state, or IGST if different state */}
-              {isInterState ? (
-                igstAmount > 0 && (
-                  <div className="ref-summary-row">
-                    <span>IGST</span>
-                    <span>{formatCurrency(igstAmount)}</span>
-                  </div>
-                )
-              ) : (
-                <>
-                  {cgstAmount > 0 && (
-                    <div className="ref-summary-row">
-                      <span>CGST</span>
-                      <span>{formatCurrency(cgstAmount)}</span>
-                    </div>
-                  )}
-                  {sgstAmount > 0 && (
-                    <div className="ref-summary-row">
-                      <span>SGST</span>
-                      <span>{formatCurrency(sgstAmount)}</span>
-                    </div>
-                  )}
-                </>
+              {totalTax > 0 && (
+                <div className="ref-summary-row">
+                  <span style={{ fontWeight: 600 }}>Total Taxes</span>
+                  <span style={{ fontWeight: 600 }}>+{formatCurrency(totalTax)}</span>
+                </div>
               )}
 
               <div className="ref-summary-total">

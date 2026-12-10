@@ -1,32 +1,29 @@
-import React, { useState, useRef } from 'react';
+import React, { useState } from 'react';
 import {
-  Building2,
+  Layers,
+  ArrowRight,
+  CheckCircle2,
+  AlertCircle,
+  Eye,
+  EyeOff,
+  User,
   Mail,
   Phone,
   Lock,
-  User,
-  CheckCircle2,
-  AlertCircle,
-  Layers,
-  ArrowRight,
-  ShieldCheck,
-  Clock,
+  Building2,
   X,
-  Eye,
-  EyeOff,
-  UploadCloud,
-  ChevronDown,
-  ChevronUp,
 } from 'lucide-react';
-import { api } from '../../api';
 import './AuthMonochrome.css';
+import { createClient } from '../../utils/supabase/client';
+import { INDIAN_STATES } from '../../utils/indianStates';
+import { api } from '../../api';
+
+const supabase = createClient();
 
 export default function AuthModal({
   isOpen,
   onClose,
   onLoginSuccess,
-  onOpenAdminApprovals,
-  _onSwitchToFullPage,
 }) {
   const [tab, setTab] = useState('login'); // 'login' | 'signup'
 
@@ -41,34 +38,15 @@ export default function AuthModal({
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
-  const [logo, setLogo] = useState('');
-  const [logoFileName, setLogoFileName] = useState('');
   const [orgName, setOrgName] = useState('');
-  const [address, setAddress] = useState('');
-  const [gstin, setGstin] = useState('');
-  const [showExtra, setShowExtra] = useState(false);
-
+  const [orgState, setOrgState] = useState('Delhi');
+  const [signupPassword, setSignupPassword] = useState('');
+  const [showSignupPassword, setShowSignupPassword] = useState(false);
   const [signupLoading, setSignupLoading] = useState(false);
   const [signupError, setSignupError] = useState('');
   const [signupSuccessData, setSignupSuccessData] = useState(null);
 
-  const fileInputRef = useRef(null);
-
   if (!isOpen) return null;
-
-  function handleFileSelected(file) {
-    if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      alert('Please upload a valid image file (PNG, JPG, SVG, WebP).');
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      setLogo(e.target.result);
-      setLogoFileName(file.name);
-    };
-    reader.readAsDataURL(file);
-  }
 
   async function handleLogin(e) {
     e.preventDefault();
@@ -76,16 +54,74 @@ export default function AuthModal({
     setLoginLoading(true);
 
     try {
-      const res = await api.login({
-        userId: loginUserId,
+      const cleanUserId = loginUserId.trim();
+      const isEmail = cleanUserId.includes('@');
+      const isPhone = /^\+?[0-9]{10,14}$/.test(cleanUserId);
+
+      // 1. If it looks like email or phone, try Supabase first
+      if (supabase && (isEmail || isPhone)) {
+        try {
+          const { data, error } = await supabase.auth.signInWithPassword({
+            ...(isEmail ? { email: cleanUserId } : { phone: cleanUserId }),
+            password: loginPassword,
+          });
+
+          if (!error && data?.session) {
+            const user = data.session.user;
+            const org = {
+              orgId: user?.user_metadata?.orgId || user?.id || 'default',
+              orgName: user?.user_metadata?.orgName || user?.email?.split('@')[0] || 'Default Organization',
+            };
+
+            localStorage.setItem('billdesk_auth_token', data.session.access_token);
+            localStorage.setItem('billdesk_org_id', org.orgId);
+            localStorage.setItem('billdesk_user', JSON.stringify(user));
+            localStorage.setItem('billdesk_org', JSON.stringify(org));
+            onLoginSuccess({
+              token: data.session.access_token,
+              user,
+              org,
+              mustChangePassword: false,
+            });
+            return;
+          }
+        } catch (_sbErr) {
+          // Fall through to BillDesk direct API login
+        }
+      }
+
+      // 2. BillDesk Direct API Login (for Employee ID, team members, or local orgs)
+      const apiRes = await api.login({
+        userId: cleanUserId,
         password: loginPassword,
       });
 
-      if (res.success && res.data) {
-        localStorage.setItem('billdesk_auth_token', res.data.token);
-        localStorage.setItem('billdesk_org_id', res.data.org.orgId);
-        onLoginSuccess(res.data);
+      if (apiRes && apiRes.success && apiRes.data) {
+        const { token, user, org, permissions, userOrganizations, mustChangePassword } = apiRes.data;
+
+        localStorage.setItem('billdesk_auth_token', token);
+        localStorage.setItem('billdesk_org_id', org?.orgId || 'default');
+        localStorage.setItem('billdesk_user', JSON.stringify(user));
+        localStorage.setItem('billdesk_org', JSON.stringify(org));
+        if (permissions) {
+          localStorage.setItem('billdesk_permissions', JSON.stringify(permissions));
+        }
+        if (userOrganizations) {
+          localStorage.setItem('billdesk_user_orgs', JSON.stringify(userOrganizations));
+        }
+
+        onLoginSuccess({
+          token,
+          user,
+          org,
+          permissions,
+          userOrganizations,
+          mustChangePassword,
+        });
+        return;
       }
+
+      throw new Error('Invalid User ID, Employee ID or Password.');
     } catch (err) {
       setLoginError(err.message || 'Login failed. Please verify credentials.');
     } finally {
@@ -99,22 +135,56 @@ export default function AuthModal({
     setSignupLoading(true);
 
     try {
-      const payload = {
-        username: username.trim(),
-        email: email.trim(),
-        phone: phone.trim(),
-        logo: logo.trim(),
-        orgName: (orgName || username).trim(),
-        contactName: username.trim(),
-        address: address.trim(),
-        gstin: gstin.trim(),
-      };
+      const pwd = signupPassword.trim() || 'admin123';
+      const cleanUsername = username.trim();
+      const cleanEmail = email.trim();
+      const cleanPhone = phone.trim();
+      const cleanOrgName = (orgName || username).trim();
+      const cleanOrgState = orgState.trim() || 'Delhi';
 
-      const res = await api.signup(payload);
+      // Generate a distinct unique organization ID at signup
+      const orgPrefix = cleanOrgName.replace(/[^a-zA-Z0-9]/g, '').slice(0, 4).toUpperCase() || 'ORG';
+      const randomPart = Math.random().toString(36).substring(2, 8).toUpperCase();
+      const generatedOrgId = `ORG-${orgPrefix}-${randomPart}`;
 
-      if (res.success) {
-        setSignupSuccessData(res);
+      const { data: signUpData, error: signUpError } = await supabase.auth.signUp({
+        email: cleanEmail,
+        password: pwd,
+        options: {
+          data: {
+            username: cleanUsername,
+            full_name: cleanUsername,
+            name: cleanUsername,
+            contactName: cleanUsername,
+            phone: cleanPhone,
+            orgName: cleanOrgName,
+            orgId: generatedOrgId,
+            orgState: cleanOrgState,
+          },
+        },
+      });
+
+      // Also persist to local signup metadata map so display name is instantly known across logins
+      if (cleanEmail && cleanUsername) {
+        try {
+          const namesMap = JSON.parse(localStorage.getItem('billdesk_user_names') || '{}');
+          namesMap[cleanEmail.toLowerCase()] = cleanUsername;
+          localStorage.setItem('billdesk_user_names', JSON.stringify(namesMap));
+        } catch (_e) {}
       }
+
+      if (signUpError) throw signUpError;
+
+      if (signUpData?.session?.access_token) {
+        localStorage.setItem('billdesk_auth_token', signUpData.session.access_token);
+      }
+
+      setSignupSuccessData({
+        orgName: cleanOrgName,
+        orgId: generatedOrgId,
+        email: cleanEmail,
+        username: cleanUsername,
+      });
     } catch (err) {
       setSignupError(err.message || 'Failed to submit registration request.');
     } finally {
@@ -122,26 +192,9 @@ export default function AuthModal({
     }
   }
 
-  async function handleQuickApprove(token) {
-    try {
-      const res = await api.approveOrg(token);
-      if (res.success) {
-        setTab('login');
-        setLoginUserId(username || email || phone);
-        setLoginPassword('admin123');
-        setSignupSuccessData(null);
-        alert(`Organization approved!\nUser ID: ${username || email || phone}\nPassword: admin123`);
-      }
-    } catch (err) {
-      alert('Approval failed: ' + err.message);
-    }
-  }
-
-  const monogram = (orgName || username || 'Org').slice(0, 2).toUpperCase();
-
   return (
     <div className="mono-modal-overlay">
-      <div className="mono-modal-container">
+      <div className="mono-modal-container" style={{ maxWidth: '440px', width: '100%' }}>
         {onClose && (
           <button className="mono-modal-close" onClick={onClose} title="Close">
             <X size={18} />
@@ -150,14 +203,11 @@ export default function AuthModal({
 
         <div className="mono-card">
           {/* Header Identity */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '20px' }}>
-            <div className="mono-emblem" style={{ width: '30px', height: '30px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px', marginBottom: '20px' }}>
+            <div className="mono-emblem" style={{ width: '32px', height: '32px' }}>
               <Layers size={16} strokeWidth={2.5} />
             </div>
-            <div>
-              <span className="mono-brand-name" style={{ fontSize: '1.05rem' }}>BillDesk</span>
-              <span className="mono-brand-badge" style={{ marginLeft: '8px' }}>Mono Suite</span>
-            </div>
+            <span className="mono-brand-name" style={{ fontSize: '1.1rem' }}>BillDesk</span>
           </div>
 
           {/* Tab Selector */}
@@ -169,6 +219,7 @@ export default function AuthModal({
                 setTab('login');
                 setSignupSuccessData(null);
                 setLoginError('');
+                setSignupError('');
               }}
             >
               Sign In
@@ -179,20 +230,21 @@ export default function AuthModal({
               onClick={() => {
                 setTab('signup');
                 setSignupSuccessData(null);
+                setLoginError('');
                 setSignupError('');
               }}
             >
-              Register Organization
+              Sign Up
             </button>
           </div>
 
           {/* TAB 1: LOGIN */}
           {tab === 'login' && (
             <div>
-              <div className="mono-card-header">
-                <h3 className="mono-card-title">Organization Sign In</h3>
+              <div className="mono-card-header" style={{ marginBottom: '18px' }}>
+                <h3 className="mono-card-title">Sign In</h3>
                 <p className="mono-card-subtitle">
-                  Authenticate using your Username, Email, or Phone number
+                  Enter your credentials to access your account
                 </p>
               </div>
 
@@ -205,10 +257,7 @@ export default function AuthModal({
 
               <form onSubmit={handleLogin} className="mono-form">
                 <div className="mono-form-group">
-                  <label className="mono-label">
-                    <span>User ID</span>
-                    <span className="mono-label-hint">Username, Email, or Phone</span>
-                  </label>
+                  <label className="mono-label">User ID / Email</label>
                   <div className="mono-input-wrap">
                     <div className="mono-input-icon">
                       <User size={16} />
@@ -216,7 +265,7 @@ export default function AuthModal({
                     <input
                       type="text"
                       className="mono-input"
-                      placeholder="e.g. acme_admin, admin@acme.com, or 9876543210"
+                      placeholder="Email or username"
                       value={loginUserId}
                       onChange={(e) => setLoginUserId(e.target.value)}
                       required
@@ -226,10 +275,7 @@ export default function AuthModal({
                 </div>
 
                 <div className="mono-form-group">
-                  <div className="mono-label-row">
-                    <label className="mono-label">Password</label>
-                    <span className="mono-label-hint">Default is <code>admin123</code></span>
-                  </div>
+                  <label className="mono-label">Password</label>
                   <div className="mono-input-wrap">
                     <div className="mono-input-icon">
                       <Lock size={16} />
@@ -237,7 +283,7 @@ export default function AuthModal({
                     <input
                       type={showPassword ? 'text' : 'password'}
                       className="mono-input"
-                      placeholder="Enter your password"
+                      placeholder="Password"
                       value={loginPassword}
                       onChange={(e) => setLoginPassword(e.target.value)}
                       required
@@ -246,76 +292,44 @@ export default function AuthModal({
                       type="button"
                       className="mono-eye-btn"
                       onClick={() => setShowPassword(!showPassword)}
+                      title={showPassword ? 'Hide password' : 'Show password'}
                     >
                       {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                     </button>
                   </div>
                 </div>
 
-                <button type="submit" className="mono-btn-primary" disabled={loginLoading}>
-                  <span>{loginLoading ? 'Authenticating...' : 'Sign In to Dashboard'}</span>
+                <button type="submit" className="mono-btn-primary" disabled={loginLoading} style={{ marginTop: '8px' }}>
+                  <span>{loginLoading ? 'Signing In...' : 'Sign In'}</span>
                   <ArrowRight size={16} />
                 </button>
-
-                <div className="mono-preset-bar">
-                  <span>⚡ Quick Test Admin Credentials</span>
-                  <button
-                    type="button"
-                    className="mono-preset-btn"
-                    onClick={() => {
-                      setLoginUserId('admin@billdesk.io');
-                      setLoginPassword('admin123');
-                    }}
-                  >
-                    Fill Demo
-                  </button>
-                </div>
               </form>
 
               <div
                 style={{
-                  marginTop: '20px',
+                  marginTop: '18px',
                   paddingTop: '14px',
                   borderTop: '1px solid var(--mono-border-subtle)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
+                  textAlign: 'center',
                 }}
               >
                 <button
                   type="button"
-                  onClick={() => setTab('signup')}
+                  onClick={() => {
+                    setTab('signup');
+                    setLoginError('');
+                  }}
                   style={{
                     background: 'none',
                     border: 'none',
-                    color: 'var(--mono-text-pure)',
+                    color: 'var(--mono-text-muted)',
                     fontSize: '0.825rem',
-                    fontWeight: 600,
                     cursor: 'pointer',
                     padding: 0,
                   }}
                 >
-                  New Organization? Register →
+                  Don't have an account? <span style={{ color: '#fff', fontWeight: 600 }}>Sign Up</span>
                 </button>
-
-                {onOpenAdminApprovals && (
-                  <button
-                    type="button"
-                    onClick={onOpenAdminApprovals}
-                    style={{
-                      background: 'none',
-                      border: 'none',
-                      color: 'var(--mono-text-dim)',
-                      fontSize: '0.775rem',
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '4px',
-                    }}
-                  >
-                    <ShieldCheck size={14} /> Admin Approvals
-                  </button>
-                )}
               </div>
             </div>
           )}
@@ -324,11 +338,11 @@ export default function AuthModal({
           {tab === 'signup' && (
             <div>
               {signupSuccessData ? (
-                <div style={{ textAlign: 'center', padding: '10px 0' }}>
+                <div style={{ textAlign: 'center', padding: '16px 0' }}>
                   <div
                     style={{
-                      width: '50px',
-                      height: '50px',
+                      width: '48px',
+                      height: '48px',
                       borderRadius: '50%',
                       background: 'rgba(255, 255, 255, 0.1)',
                       border: '1px solid #ffffff',
@@ -336,107 +350,46 @@ export default function AuthModal({
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
-                      margin: '0 auto 14px',
+                      margin: '0 auto 16px',
                     }}
                   >
-                    <Clock size={24} />
+                    <CheckCircle2 size={24} />
                   </div>
-
                   <h3 className="mono-card-title">Registration Submitted!</h3>
-                  <p className="mono-card-subtitle" style={{ marginBottom: '16px' }}>
-                    Approval request sent to administrator <strong>wolkensafe@gmail.com</strong>
+                  <p className="mono-card-subtitle" style={{ marginBottom: '20px' }}>
+                    Your organization <strong>{signupSuccessData.orgName}</strong> has been registered.
                   </p>
-
-                  <div className="mono-details-card" style={{ marginBottom: '16px' }}>
-                    {logo && (
-                      <div
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          padding: '6px 0',
-                          borderBottom: '1px solid var(--mono-border-subtle)',
-                        }}
-                      >
-                        <img
-                          src={logo}
-                          alt="Org Logo"
-                          style={{
-                            maxHeight: '40px',
-                            maxWidth: '100px',
-                            objectFit: 'contain',
-                            background: '#ffffff',
-                            padding: '3px',
-                            borderRadius: '4px',
-                          }}
-                        />
-                      </div>
-                    )}
-                    <div className="mono-details-row">
-                      <span className="mono-details-label">Organization:</span>
-                      <span className="mono-details-value">{signupSuccessData.orgName}</span>
-                    </div>
-                    <div className="mono-details-row">
-                      <span className="mono-details-label">Username:</span>
-                      <span className="mono-details-value">{username}</span>
-                    </div>
-                    <div className="mono-details-row">
-                      <span className="mono-details-label">User ID:</span>
-                      <span className="mono-details-value">{phone || email}</span>
-                    </div>
-                    <div className="mono-details-row">
-                      <span className="mono-details-label">Default Password:</span>
-                      <span className="mono-details-value">admin123</span>
-                    </div>
-                  </div>
-
-                  {signupSuccessData._devApprovalToken && (
-                    <button
-                      type="button"
-                      className="mono-btn-primary"
-                      onClick={() => handleQuickApprove(signupSuccessData._devApprovalToken)}
-                      style={{ marginBottom: '10px' }}
-                    >
-                      <CheckCircle2 size={16} />
-                      <span>1-Click Approve "{signupSuccessData.orgName}"</span>
-                    </button>
-                  )}
-
                   <button
                     type="button"
-                    className="mono-btn-secondary"
+                    className="mono-btn-primary"
                     onClick={() => {
                       setTab('login');
-                      setLoginUserId(username || email || phone);
+                      setLoginUserId(signupSuccessData.email || signupSuccessData.username);
                       setSignupSuccessData(null);
                     }}
                   >
-                    Go to Sign In
+                    Proceed to Sign In
                   </button>
                 </div>
               ) : (
                 <div>
-                  <div className="mono-card-header">
-                    <h3 className="mono-card-title">Register Organization</h3>
+                  <div className="mono-card-header" style={{ marginBottom: '18px' }}>
+                    <h3 className="mono-card-title">Create Account</h3>
                     <p className="mono-card-subtitle">
-                      Approvals will be dispatched to <strong>wolkensafe@gmail.com</strong>
+                      Enter your details to register
                     </p>
                   </div>
 
                   {signupError && (
-                    <div className="mono-alert error" style={{ marginBottom: '14px' }}>
+                    <div className="mono-alert error" style={{ marginBottom: '16px' }}>
                       <AlertCircle size={16} style={{ flexShrink: 0, marginTop: '2px' }} />
                       <div>{signupError}</div>
                     </div>
                   )}
 
                   <form onSubmit={handleSignup} className="mono-form">
-                    {/* USERNAME */}
                     <div className="mono-form-group">
-                      <label className="mono-label">
-                        <span>Username</span>
-                        <span style={{ color: '#ffffff' }}>*</span>
-                      </label>
+                      <label className="mono-label">Name / Username</label>
                       <div className="mono-input-wrap">
                         <div className="mono-input-icon">
                           <User size={16} />
@@ -444,7 +397,7 @@ export default function AuthModal({
                         <input
                           type="text"
                           className="mono-input"
-                          placeholder="e.g. apex_traders"
+                          placeholder="Your name or username"
                           value={username}
                           onChange={(e) => setUsername(e.target.value)}
                           required
@@ -453,12 +406,8 @@ export default function AuthModal({
                       </div>
                     </div>
 
-                    {/* EMAIL */}
                     <div className="mono-form-group">
-                      <label className="mono-label">
-                        <span>Work Email</span>
-                        <span style={{ color: '#ffffff' }}>*</span>
-                      </label>
+                      <label className="mono-label">Email</label>
                       <div className="mono-input-wrap">
                         <div className="mono-input-icon">
                           <Mail size={16} />
@@ -466,7 +415,7 @@ export default function AuthModal({
                         <input
                           type="email"
                           className="mono-input"
-                          placeholder="e.g. alex@apexglobal.com"
+                          placeholder="name@company.com"
                           value={email}
                           onChange={(e) => setEmail(e.target.value)}
                           required
@@ -474,12 +423,8 @@ export default function AuthModal({
                       </div>
                     </div>
 
-                    {/* PHONE */}
                     <div className="mono-form-group">
-                      <label className="mono-label">
-                        <span>Phone Number</span>
-                        <span style={{ color: '#ffffff' }}>*</span>
-                      </label>
+                      <label className="mono-label">Phone Number</label>
                       <div className="mono-input-wrap">
                         <div className="mono-input-icon">
                           <Phone size={16} />
@@ -487,7 +432,7 @@ export default function AuthModal({
                         <input
                           type="tel"
                           className="mono-input"
-                          placeholder="e.g. 9876543210"
+                          placeholder="Phone number"
                           value={phone}
                           onChange={(e) => setPhone(e.target.value)}
                           required
@@ -495,80 +440,8 @@ export default function AuthModal({
                       </div>
                     </div>
 
-                    {/* LOGO (OPTIONAL) */}
                     <div className="mono-form-group">
-                      <div className="mono-label-row">
-                        <label className="mono-label">
-                          <span>Organization Logo</span>
-                          <span className="mono-label-hint">(Optional)</span>
-                        </label>
-                      </div>
-
-                      <div
-                        className="mono-logo-uploader"
-                        onClick={() => {
-                          if (!logo && fileInputRef.current) fileInputRef.current.click();
-                        }}
-                      >
-                        <input
-                          type="file"
-                          ref={fileInputRef}
-                          accept="image/*"
-                          style={{ display: 'none' }}
-                          onChange={(e) => {
-                            if (e.target.files && e.target.files[0]) {
-                              handleFileSelected(e.target.files[0]);
-                            }
-                          }}
-                        />
-
-                        {logo ? (
-                          <div className="mono-logo-preview-state">
-                            <div className="mono-logo-thumb-wrapper">
-                              <img src={logo} alt="Organization Logo" className="mono-logo-thumb" />
-                              <div className="mono-logo-thumb-info">
-                                <span className="mono-logo-thumb-name">
-                                  {logoFileName || 'Custom Logo Attached'}
-                                </span>
-                                <span className="mono-logo-thumb-badge">
-                                  <CheckCircle2 size={12} /> Ready
-                                </span>
-                              </div>
-                            </div>
-                            <button
-                              type="button"
-                              className="mono-logo-remove-btn"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setLogo('');
-                                setLogoFileName('');
-                              }}
-                            >
-                              <X size={13} />
-                              <span>Remove</span>
-                            </button>
-                          </div>
-                        ) : (
-                          <div className="mono-logo-empty-state">
-                            <div className="mono-logo-placeholder-avatar" style={{ width: '40px', height: '40px', fontSize: '0.95rem' }}>
-                              {monogram}
-                            </div>
-                            <div className="mono-logo-upload-prompt">
-                              <span className="mono-logo-prompt-main">Upload organization logo</span>
-                              <span className="mono-logo-prompt-sub">Click to browse image file</span>
-                            </div>
-                            <UploadCloud size={18} color="var(--mono-text-dim)" />
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* BUSINESS NAME */}
-                    <div className="mono-form-group">
-                      <label className="mono-label">
-                        <span>Business / Trade Name</span>
-                        <span className="mono-label-hint">(Optional)</span>
-                      </label>
+                      <label className="mono-label">Organization Name</label>
                       <div className="mono-input-wrap">
                         <div className="mono-input-icon">
                           <Building2 size={16} />
@@ -576,78 +449,93 @@ export default function AuthModal({
                         <input
                           type="text"
                           className="mono-input"
-                          placeholder={username ? `${username}'s Enterprise` : 'e.g. Apex Global Traders'}
+                          placeholder="Company or organization"
                           value={orgName}
                           onChange={(e) => setOrgName(e.target.value)}
+                          required
                         />
                       </div>
                     </div>
 
-                    {/* EXPANDABLE EXTRA (Address & GSTIN) */}
-                    <div>
-                      <button
-                        type="button"
-                        className="mono-accordion-header"
-                        style={{ width: '100%' }}
-                        onClick={() => setShowExtra(!showExtra)}
-                      >
-                        <span>Tax & Address Details (Optional)</span>
-                        {showExtra ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-                      </button>
-
-                      {showExtra && (
-                        <div className="mono-accordion-content">
-                          <div className="mono-form-group">
-                            <label className="mono-label">Address</label>
-                            <input
-                              type="text"
-                              className="mono-input no-icon"
-                              placeholder="City, State"
-                              value={address}
-                              onChange={(e) => setAddress(e.target.value)}
-                            />
-                          </div>
-                          <div className="mono-form-group">
-                            <label className="mono-label">GSTIN</label>
-                            <input
-                              type="text"
-                              className="mono-input no-icon"
-                              placeholder="Tax / GST Number"
-                              value={gstin}
-                              onChange={(e) => setGstin(e.target.value)}
-                            />
-                          </div>
-                        </div>
-                      )}
+                    <div className="mono-form-group">
+                      <label className="mono-label">State of Registration</label>
+                      <div className="mono-input-wrap">
+                        <select
+                          className="mono-input"
+                          value={orgState}
+                          onChange={(e) => setOrgState(e.target.value)}
+                          required
+                          style={{ cursor: 'pointer', paddingLeft: '12px' }}
+                        >
+                          {INDIAN_STATES.map((st) => (
+                            <option key={st} value={st}>
+                              {st}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
                     </div>
 
-                    <button type="submit" className="mono-btn-primary" disabled={signupLoading}>
-                      <span>{signupLoading ? 'Submitting...' : 'Submit for Admin Approval'}</span>
+                    <div className="mono-form-group">
+                      <label className="mono-label">Password</label>
+                      <div className="mono-input-wrap">
+                        <div className="mono-input-icon">
+                          <Lock size={16} />
+                        </div>
+                        <input
+                          type={showSignupPassword ? 'text' : 'password'}
+                          className="mono-input"
+                          placeholder="Create password"
+                          value={signupPassword}
+                          onChange={(e) => setSignupPassword(e.target.value)}
+                          required
+                        />
+                        <button
+                          type="button"
+                          className="mono-eye-btn"
+                          onClick={() => setShowSignupPassword(!showSignupPassword)}
+                          title={showSignupPassword ? 'Hide password' : 'Show password'}
+                        >
+                          {showSignupPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                        </button>
+                      </div>
+                    </div>
+
+                    <button
+                      type="submit"
+                      className="mono-btn-primary"
+                      disabled={signupLoading}
+                      style={{ marginTop: '8px' }}
+                    >
+                      <span>{signupLoading ? 'Creating Account...' : 'Sign Up'}</span>
                       <ArrowRight size={16} />
                     </button>
                   </form>
 
                   <div
                     style={{
-                      marginTop: '16px',
-                      paddingTop: '12px',
+                      marginTop: '18px',
+                      paddingTop: '14px',
                       borderTop: '1px solid var(--mono-border-subtle)',
                       textAlign: 'center',
                     }}
                   >
                     <button
                       type="button"
-                      onClick={() => setTab('login')}
+                      onClick={() => {
+                        setTab('login');
+                        setSignupError('');
+                      }}
                       style={{
                         background: 'none',
                         border: 'none',
-                        color: 'var(--mono-text-pure)',
+                        color: 'var(--mono-text-muted)',
                         fontSize: '0.825rem',
-                        fontWeight: 600,
                         cursor: 'pointer',
+                        padding: 0,
                       }}
                     >
-                      Already registered? Sign in →
+                      Already have an account? <span style={{ color: '#fff', fontWeight: 600 }}>Sign In</span>
                     </button>
                   </div>
                 </div>

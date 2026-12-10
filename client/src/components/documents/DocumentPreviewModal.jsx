@@ -70,7 +70,21 @@ export default function DocumentPreviewModal({
   }
 
   function handlePrint() {
-    window.print();
+    const originalTitle = document.title;
+    try {
+      const biller = (doc?.customer_name || 'Customer')
+        .replace(/[^a-zA-Z0-9_\-\s]/g, '')
+        .trim()
+        .replace(/\s+/g, '_');
+      const today = new Date().toISOString().split('T')[0];
+      const customFilename = `${biller}_${today}`;
+      document.title = customFilename;
+      window.print();
+    } finally {
+      setTimeout(() => {
+        document.title = originalTitle;
+      }, 1000);
+    }
   }
 
   if (!isOpen) return null;
@@ -95,15 +109,35 @@ export default function DocumentPreviewModal({
               </button>
             )}
 
-            {doc && doc.doc_type === 'INVOICE' && (
-              <button
-                type="button"
-                className={`btn ${doc.status === 'PAID' ? 'btn-secondary' : 'btn-success'}`}
-                onClick={() => handleStatusChange(doc.status === 'PAID' ? 'PENDING' : 'PAID')}
-                disabled={actionLoading}
-              >
-                <CheckCircle size={16} /> {doc.status === 'PAID' ? 'Mark as Pending' : 'Mark as Paid'}
-              </button>
+            {doc && doc.doc_type === 'INVOICE' && doc.status !== 'CANCELLED' && (
+              <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+                <button
+                  type="button"
+                  className={`btn ${doc.status === 'PAID' ? 'btn-secondary' : 'btn-success'}`}
+                  onClick={() => handleStatusChange(doc.status === 'PAID' ? 'PENDING' : 'PAID')}
+                  disabled={actionLoading}
+                >
+                  <CheckCircle size={16} /> {doc.status === 'PAID' ? 'Mark as Pending' : 'Mark as Paid'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-danger"
+                  onClick={() => {
+                    const confirmed = window.confirm(
+                      `Are you sure you want to cancel Invoice ${doc.doc_no}?\n\nThis will mark the invoice as CANCELLED and restore the deducted items back to inventory stock. The invoice number will remain locked.`
+                    );
+                    if (confirmed) handleStatusChange('CANCELLED');
+                  }}
+                  disabled={actionLoading}
+                >
+                  Cancel Invoice
+                </button>
+              </div>
+            )}
+            {doc && doc.doc_type === 'INVOICE' && doc.status === 'CANCELLED' && (
+              <span className="badge badge-cancelled" style={{ fontSize: '0.9rem' }}>
+                CANCELLED
+              </span>
             )}
           </div>
 
@@ -122,7 +156,12 @@ export default function DocumentPreviewModal({
       {error && <div className="banner banner-warning">{error}</div>}
 
       {doc && (
-        <div className="invoice-printable" style={{ padding: '1rem' }}>
+        <div className="invoice-printable" style={{ padding: '1rem', position: 'relative', overflow: 'hidden' }}>
+          {doc.status === 'CANCELLED' && (
+            <div className="invoice-cancelled-watermark" aria-hidden="true">
+              CANCELLED
+            </div>
+          )}
           {/* Top Brand & Metadata Header */}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: '2px solid var(--border-light)', paddingBottom: '1.5rem', marginBottom: '1.5rem' }}>
             <div>
@@ -133,7 +172,7 @@ export default function DocumentPreviewModal({
                 Business Management & Inventory ERP
               </div>
               <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '4px' }}>
-                Powered by Google Sheets
+                Powered by WolkenSafe
               </div>
             </div>
 
@@ -172,31 +211,72 @@ export default function DocumentPreviewModal({
           </div>
 
           {/* Line Items Table */}
-          <div className="table-container" style={{ marginBottom: '1.5rem' }}>
+          <div className="table-container" style={{ marginBottom: '1.5rem', border: '1px solid var(--border-light)' }}>
             <table>
               <thead>
                 <tr>
-                  <th style={{ width: '15%' }}>Product ID</th>
-                  <th style={{ width: '45%' }}>Description</th>
-                  <th style={{ width: '10%', textAlign: 'center' }}>Qty</th>
-                  <th style={{ width: '15%', textAlign: 'right' }}>Unit Price</th>
-                  <th style={{ width: '15%', textAlign: 'right' }}>Line Total</th>
+                  <th style={{ width: '10%' }}>Product ID</th>
+                  <th style={{ width: '24%' }}>Description</th>
+                  <th style={{ width: '6%', textAlign: 'center' }}>Qty</th>
+                  <th style={{ width: '10%', textAlign: 'right' }}>Price</th>
+                  <th style={{ width: '6%', textAlign: 'center' }}>GST</th>
+                  <th style={{ width: '12%', textAlign: 'right' }}>Base Price</th>
+                  {doc.tax_type === 'INTER_STATE' || doc.igst > 0 ? (
+                    <th style={{ width: '14%', textAlign: 'right' }}>IGST</th>
+                  ) : (
+                    <>
+                      <th style={{ width: '11%', textAlign: 'right' }}>CGST</th>
+                      <th style={{ width: '11%', textAlign: 'right' }}>SGST</th>
+                    </>
+                  )}
+                  <th style={{ width: '13%', textAlign: 'right' }}>Total</th>
                 </tr>
               </thead>
               <tbody>
                 {doc.items && doc.items.length > 0 ? (
-                  doc.items.map((item, idx) => (
-                    <tr key={idx}>
-                      <td style={{ fontFamily: 'monospace', fontWeight: 600 }}>{item.product_id || '—'}</td>
-                      <td style={{ fontWeight: 600 }}>{item.product_name}</td>
-                      <td style={{ textAlign: 'center' }}>{item.qty}</td>
-                      <td style={{ textAlign: 'right' }}>{formatCurrency(item.unit_price)}</td>
-                      <td style={{ textAlign: 'right', fontWeight: 700 }}>{formatCurrency(item.line_total)}</td>
-                    </tr>
-                  ))
+                  doc.items.map((item, idx) => {
+                    const lineTotal = item.line_total || (item.qty * item.unit_price) || 0;
+                    const itemGst = item.gst_rate !== undefined ? item.gst_rate : (doc.tax_pct || 18);
+                    const itemTax = lineTotal * (itemGst / 100);
+                    const itemBase = Math.round((lineTotal - itemTax) * 100) / 100;
+                    const halfRate = (itemGst / 2).toFixed(itemGst % 2 === 0 ? 0 : 1);
+                    const isInterState = doc.tax_type === 'INTER_STATE' || doc.igst > 0;
+                    const itemCgst = isInterState ? 0 : Math.round((itemTax / 2) * 100) / 100;
+                    const itemSgst = isInterState ? 0 : Math.round((itemTax - itemCgst) * 100) / 100;
+                    const itemIgst = isInterState ? Math.round(itemTax * 100) / 100 : 0;
+
+                    return (
+                      <tr key={idx}>
+                        <td style={{ fontFamily: 'monospace', fontWeight: 600 }}>{item.product_id || '—'}</td>
+                        <td style={{ fontWeight: 600 }}>{item.product_name}</td>
+                        <td style={{ textAlign: 'center' }}>{item.qty}</td>
+                        <td style={{ textAlign: 'right' }}>{formatCurrency(item.unit_price)}</td>
+                        <td style={{ textAlign: 'center' }}>{itemGst}%</td>
+                        <td style={{ textAlign: 'right', fontWeight: 600 }}>{formatCurrency(itemBase)}</td>
+                        {isInterState ? (
+                          <td style={{ textAlign: 'right' }}>
+                            <div style={{ fontWeight: 600 }}>{formatCurrency(itemIgst)}</div>
+                            <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>{itemGst}%</div>
+                          </td>
+                        ) : (
+                          <>
+                            <td style={{ textAlign: 'right' }}>
+                              <div style={{ fontWeight: 600 }}>{formatCurrency(itemCgst)}</div>
+                              <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>{halfRate}%</div>
+                            </td>
+                            <td style={{ textAlign: 'right' }}>
+                              <div style={{ fontWeight: 600 }}>{formatCurrency(itemSgst)}</div>
+                              <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>{halfRate}%</div>
+                            </td>
+                          </>
+                        )}
+                        <td style={{ textAlign: 'right', fontWeight: 700 }}>{formatCurrency(lineTotal)}</td>
+                      </tr>
+                    );
+                  })
                 ) : (
                   <tr>
-                    <td colSpan="5" style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '2rem' }}>
+                    <td colSpan={doc.tax_type === 'INTER_STATE' || doc.igst > 0 ? 7 : 8} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '2rem' }}>
                       No items recorded.
                     </td>
                   </tr>
@@ -207,10 +287,10 @@ export default function DocumentPreviewModal({
 
           {/* Totals Section */}
           <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-            <div style={{ width: '300px', display: 'flex', flexDirection: 'column', gap: '0.5rem', background: '#f8fafc', padding: '1.25rem', borderRadius: 'var(--radius-lg)' }}>
+            <div style={{ width: '320px', display: 'flex', flexDirection: 'column', gap: '0.5rem', background: '#f8fafc', padding: '1.25rem', borderRadius: 'var(--radius-lg)' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.9rem' }}>
-                <span style={{ color: 'var(--text-secondary)' }}>Subtotal:</span>
-                <span style={{ fontWeight: 600 }}>{formatCurrency(doc.subtotal || doc.total)}</span>
+                <span style={{ color: 'var(--text-secondary)' }}>Total Base Price:</span>
+                <span style={{ fontWeight: 600 }}>{formatCurrency(doc.taxable_amount || ((doc.total || doc.subtotal || 0) - (doc.tax_amount || 0)))}</span>
               </div>
               {doc.discount_pct > 0 && (
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.9rem', color: 'var(--color-success)' }}>
@@ -218,10 +298,10 @@ export default function DocumentPreviewModal({
                   <span>-{formatCurrency(doc.discount_amount || 0)}</span>
                 </div>
               )}
-              {doc.tax_pct > 0 && (
+              {((doc.tax_amount > 0) || (doc.cgst > 0) || (doc.igst > 0)) && (
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.9rem' }}>
-                  <span style={{ color: 'var(--text-secondary)' }}>Tax ({doc.tax_pct}%):</span>
-                  <span style={{ fontWeight: 600 }}>+{formatCurrency(doc.tax_amount || 0)}</span>
+                  <span style={{ color: 'var(--text-secondary)', fontWeight: 600 }}>Total Taxes:</span>
+                  <span style={{ fontWeight: 600, color: '#334155' }}>+{formatCurrency(doc.tax_amount || ((doc.cgst || 0) + (doc.sgst || 0) + (doc.igst || 0)))}</span>
                 </div>
               )}
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '1.35rem', fontWeight: 800, marginTop: '0.5rem', borderTop: '2px solid var(--border-light)', paddingTop: '0.5rem', color: 'var(--color-primary)' }}>

@@ -22,10 +22,13 @@ export default function Sidebar({
   onOpenAdminApprovals,
   mobileOpen = false,
   onCloseMobile,
+  canDo = () => true,
+  canView = () => true,
 }) {
-  const isGoogleSheets = systemStatus?.isGoogleSheetsConnected;
+  const isConnected = systemStatus?.isDatabaseConnected || systemStatus?.status === 'online';
+  const dbLabel = systemStatus?.database ? `${systemStatus.database} Live` : 'Connected';
 
-  const navItems = [
+  const allNavItems = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { id: 'invoices', label: 'Invoices', icon: Receipt },
     { id: 'estimates', label: 'Estimates', icon: FileSpreadsheet },
@@ -33,6 +36,9 @@ export default function Sidebar({
     { id: 'inventory', label: 'Inventory', icon: Boxes },
     { id: 'settings', label: 'Settings', icon: Settings },
   ];
+
+  // Filter navigation items by permission (must have 'view' permission on module)
+  const navItems = allNavItems.filter((item) => canView(item.id));
 
   function handleItemClick(tabId) {
     setActiveTab(tabId);
@@ -71,20 +77,22 @@ export default function Sidebar({
           </button>
         </div>
 
-        {/* Primary Action: New Invoice */}
-        <div className="sidebar-primary-action">
-          <button
-            type="button"
-            className="btn btn-primary sidebar-action-btn"
-            onClick={() => {
-              if (onCloseMobile) onCloseMobile();
-              onOpenNewDoc('INVOICE');
-            }}
-          >
-            <Plus size={18} strokeWidth={2.5} />
-            <span>New Invoice</span>
-          </button>
-        </div>
+        {/* Primary Action: New Invoice (Requires invoices.create permission) */}
+        {canDo('invoices', 'create') && (
+          <div className="sidebar-primary-action">
+            <button
+              type="button"
+              className="btn btn-primary sidebar-action-btn"
+              onClick={() => {
+                if (onCloseMobile) onCloseMobile();
+                onOpenNewDoc('INVOICE');
+              }}
+            >
+              <Plus size={18} strokeWidth={2.5} />
+              <span>New Invoice</span>
+            </button>
+          </div>
+        )}
 
         {/* Vertical Navigation Items */}
         <div className="sidebar-nav-section">
@@ -113,19 +121,19 @@ export default function Sidebar({
         <div className="sidebar-footer">
           {/* Status Badge */}
           <div
-            className={`status-pill ${isGoogleSheets ? '' : 'test-mode'}`}
+            className={`status-pill ${isConnected ? '' : 'test-mode'}`}
             style={{ width: '100%', justifyContent: 'center', padding: '6px 12px' }}
             title={systemStatus?.database || ''}
           >
             <span className="status-dot" />
             <span className="status-text">
-              {isGoogleSheets ? 'Google Sheets Live' : 'Demo Workspace'}
+              {isConnected ? dbLabel : 'Connecting...'}
             </span>
           </div>
 
           {/* Quick Utility Actions */}
           <div className="sidebar-quick-tools">
-            {onRefresh && (
+            {onRefresh && (canDo('sync', 'run_sync') || canDo('sync', 'view')) && (
               <button
                 type="button"
                 className="btn btn-secondary sidebar-tool-btn"
@@ -137,7 +145,7 @@ export default function Sidebar({
               </button>
             )}
 
-            {onOpenAdminApprovals && (
+            {onOpenAdminApprovals && canDo('approvals', 'view') && (
               <button
                 type="button"
                 className="btn btn-secondary sidebar-tool-btn"

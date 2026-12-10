@@ -22,6 +22,7 @@ export default function DashboardView({
   onOpenCreate,
   onViewDoc,
   setActiveTab,
+  canDo = () => true,
 }) {
   // Extract exact requested properties from API
   const totalInvoiced = dashboardData?.totalInvoiced ?? 0;
@@ -32,8 +33,7 @@ export default function DashboardView({
   const lowStockCount = dashboardData?.lowStockCount ?? 0;
   const recentDocuments = dashboardData?.recentDocuments || [];
   const lowStockAlertList = dashboardData?.lowStockAlertList || [];
-
-  const isGoogleSheets = systemStatus?.isGoogleSheetsConnected;
+  const canViewFinancials = canDo('dashboard', 'view_financials');
 
   function getDocTypeBadge(type) {
     const t = String(type || '').toUpperCase();
@@ -45,80 +45,79 @@ export default function DashboardView({
 
   return (
     <div>
-      {/* Banner if Google Sheets not yet connected */}
-      {!isGoogleSheets && (
-        <div className="banner banner-warning">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <Database size={20} />
-            <div>
-              <strong>Demo & Test Mode Active:</strong> Running with pre-seeded data in memory.
-              To connect your live Google Sheet, add <code>service-account.json</code> and set <code>SHEET_ID</code> in <code>server/.env</code>.
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* Top Welcome Header & Quick Action Buttons */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.75rem', flexWrap: 'wrap', gap: '1rem' }}>
         <div>
           <h1 style={{ fontSize: '1.65rem', fontWeight: 800 }}>Business Dashboard</h1>
           <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', marginTop: '2px' }}>
-            Real-time financial overview, stock valuation, and documents synced from Google Sheets.
+            Real-time financial overview, stock valuation, and documents synced with your database.
           </p>
         </div>
 
         <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
-          <button className="btn btn-primary" onClick={() => onOpenCreate('INVOICE')}>
-            <Plus size={16} /> New Invoice
-          </button>
-          <button className="btn btn-secondary" onClick={() => onOpenCreate('ESTIMATE')}>
-            <Plus size={16} /> New Estimate
-          </button>
-          <button className="btn btn-secondary" onClick={() => onOpenCreate('MEMO')}>
-            <Plus size={16} /> New Memo
-          </button>
+          {canDo('invoices', 'create') && (
+            <button className="btn btn-primary" onClick={() => onOpenCreate('INVOICE')}>
+              <Plus size={16} /> New Invoice
+            </button>
+          )}
+          {canDo('estimates', 'create') && (
+            <button className="btn btn-secondary" onClick={() => onOpenCreate('ESTIMATE')}>
+              <Plus size={16} /> New Estimate
+            </button>
+          )}
+          {canDo('memos', 'create') && (
+            <button className="btn btn-secondary" onClick={() => onOpenCreate('MEMO')}>
+              <Plus size={16} /> New Memo
+            </button>
+          )}
         </div>
       </div>
 
-      {/* 6 Key Stat Cards Grid: 3 columns x 2 rows for clear readable spacing */}
+      {/* Stat Cards Grid: Financial cards guarded by view_financials */}
       <div className="stats-grid">
-        {/* 1. Total Invoiced */}
-        <div className="stat-card">
-          <div className="stat-icon indigo">
-            <IndianRupee size={22} />
+        {/* 1. Total Invoiced (Financial) */}
+        {canViewFinancials && (
+          <div className="stat-card">
+            <div className="stat-icon indigo">
+              <IndianRupee size={22} />
+            </div>
+            <div className="stat-content">
+              <span className="stat-label">Total Invoiced</span>
+              <span className="stat-value">{formatCurrency(totalInvoiced)}</span>
+              <span className="stat-subtext">Lifetime billed amount</span>
+            </div>
           </div>
-          <div className="stat-content">
-            <span className="stat-label">Total Invoiced</span>
-            <span className="stat-value">{formatCurrency(totalInvoiced)}</span>
-            <span className="stat-subtext">Lifetime billed amount</span>
-          </div>
-        </div>
+        )}
 
-        {/* 2. Outstanding (unpaid) */}
-        <div className="stat-card">
-          <div className={`stat-icon ${outstanding > 0 ? 'amber' : 'green'}`}>
-            <Clock size={22} />
+        {/* 2. Outstanding (unpaid) (Financial) */}
+        {canViewFinancials && (
+          <div className="stat-card">
+            <div className={`stat-icon ${outstanding > 0 ? 'amber' : 'green'}`}>
+              <Clock size={22} />
+            </div>
+            <div className="stat-content">
+              <span className="stat-label">Outstanding (Unpaid)</span>
+              <span className="stat-value" style={{ color: outstanding > 0 ? 'var(--color-warning)' : 'inherit' }}>
+                {formatCurrency(outstanding)}
+              </span>
+              <span className="stat-subtext">Pending payment</span>
+            </div>
           </div>
-          <div className="stat-content">
-            <span className="stat-label">Outstanding (Unpaid)</span>
-            <span className="stat-value" style={{ color: outstanding > 0 ? 'var(--color-warning)' : 'inherit' }}>
-              {formatCurrency(outstanding)}
-            </span>
-            <span className="stat-subtext">Pending payment</span>
-          </div>
-        </div>
+        )}
 
-        {/* 3. Stock Value */}
-        <div className="stat-card">
-          <div className="stat-icon green">
-            <Boxes size={22} />
+        {/* 3. Stock Value (Financial) */}
+        {canViewFinancials && (
+          <div className="stat-card">
+            <div className="stat-icon green">
+              <Boxes size={22} />
+            </div>
+            <div className="stat-content">
+              <span className="stat-label">Stock Value</span>
+              <span className="stat-value">{formatCurrency(stockValue)}</span>
+              <span className="stat-subtext">Total inventory worth</span>
+            </div>
           </div>
-          <div className="stat-content">
-            <span className="stat-label">Stock Value</span>
-            <span className="stat-value">{formatCurrency(stockValue)}</span>
-            <span className="stat-subtext">Total inventory worth</span>
-          </div>
-        </div>
+        )}
 
         {/* 4. Number of Estimates */}
         <div className="stat-card">
@@ -239,11 +238,16 @@ export default function DashboardView({
         {/* Section 8: Low Stock Alert List */}
         <div className="card">
           <div className="card-header">
-            <div>
-              <h2 className="card-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <AlertTriangle size={18} color="var(--color-danger)" /> Low Stock Alert List
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <h2
+                className="card-title"
+                title="Low Stock Alerts"
+                aria-label="Low Stock Alerts"
+                style={{ display: 'flex', alignItems: 'center' }}
+              >
+                <AlertTriangle size={18} color="var(--color-danger)" aria-hidden="true" />
               </h2>
-              <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Products at or below minimum threshold</p>
+              <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Inventory Alert</p>
             </div>
             <button
               className="btn btn-secondary btn-sm"
@@ -256,9 +260,9 @@ export default function DashboardView({
           {lowStockAlertList.length === 0 ? (
             <div style={{ textAlign: 'center', padding: '2.5rem 1rem', color: 'var(--color-success)' }}>
               <CheckCircle2 size={36} style={{ margin: '0 auto 0.5rem auto' }} />
-              <div style={{ fontWeight: 700 }}>All stock levels healthy!</div>
+              <div style={{ fontWeight: 700 }}>Optimal Inventory</div>
               <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '2px' }}>
-                No products are currently at or below minimum stock threshold.
+
               </div>
             </div>
           ) : (

@@ -9,9 +9,13 @@ import DocumentCreateModal from './components/documents/DocumentCreateModal';
 import DocumentViewPage from './components/documents/DocumentViewPage';
 import AuthModal from './components/auth/AuthModal';
 import AuthPage from './components/auth/AuthPage';
+import OrgSelectionScreen from './components/auth/OrgSelectionScreen';
+import AccessDeniedView from './components/common/AccessDeniedView';
 import ChangePasswordModal from './components/auth/ChangePasswordModal';
 import AdminApprovalsModal from './components/auth/AdminApprovalsModal';
 import { api } from './api';
+import { createClient } from './utils/supabase/client';
+import { usePermissions } from './hooks/usePermissions';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState('dashboard');
@@ -28,6 +32,14 @@ export default function App() {
     const saved = localStorage.getItem('billdesk_org');
     return saved ? JSON.parse(saved) : null;
   });
+  const [permissions, setPermissions] = useState(() => {
+    const saved = localStorage.getItem('billdesk_permissions');
+    return saved ? JSON.parse(saved) : null;
+  });
+  const [userOrganizations, setUserOrganizations] = useState(() => {
+    const saved = localStorage.getItem('billdesk_user_orgs');
+    return saved ? JSON.parse(saved) : [];
+  });
   const [mustChangePassword, setMustChangePassword] = useState(() => {
     return localStorage.getItem('billdesk_must_change_pwd') === 'true';
   });
@@ -35,6 +47,8 @@ export default function App() {
   // Dedicated Auth Page state
   const [isAuthPageOpen, setIsAuthPageOpen] = useState(false);
   const [authPageInitialTab, setAuthPageInitialTab] = useState('login');
+  // Organization Selection Screen state (when user belongs to >1 org)
+  const [showOrgSelectScreen, setShowOrgSelectScreen] = useState(false);
   // Guest mode toggle (only true if user explicitly clicks "Explore Demo Workspace")
   const [isGuestMode, setIsGuestMode] = useState(false);
 
@@ -52,6 +66,55 @@ export default function App() {
   // Document Create Modal state
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [createModalType, setCreateModalType] = useState('INVOICE');
+
+  // RBAC Permission Helper
+  const { canDo, canView } = usePermissions(permissions, currentUser, isGuestMode);
+
+  async function loadPermissionsAndOrgs() {
+    if (!currentUser && !isGuestMode) return;
+    try {
+      const [permRes, orgsRes] = await Promise.allSettled([
+        api.getMyPermissions(),
+        api.getMyOrganizations(),
+      ]);
+      if (permRes.status === 'fulfilled' && permRes.value?.data?.permissions) {
+        setPermissions(permRes.value.data.permissions);
+        localStorage.setItem('billdesk_permissions', JSON.stringify(permRes.value.data.permissions));
+      }
+      if (orgsRes.status === 'fulfilled' && orgsRes.value?.data) {
+        setUserOrganizations(orgsRes.value.data);
+        localStorage.setItem('billdesk_user_orgs', JSON.stringify(orgsRes.value.data));
+      }
+    } catch (_e) {
+      // ignore network glitches
+    }
+  }
+
+  async function handleSwitchOrg(targetOrg) {
+    setCurrentOrg(targetOrg);
+    localStorage.setItem('billdesk_org', JSON.stringify(targetOrg));
+    localStorage.setItem('billdesk_org_id', targetOrg.orgId);
+
+    // Update currentUser's role for this organization if present
+    if (currentUser && targetOrg.role) {
+      const updatedUser = { ...currentUser, role: targetOrg.role };
+      setCurrentUser(updatedUser);
+      localStorage.setItem('billdesk_user', JSON.stringify(updatedUser));
+    }
+
+    // Refresh permissions for the newly active organization
+    try {
+      const permRes = await api.getMyPermissions();
+      if (permRes?.data?.permissions) {
+        setPermissions(permRes.data.permissions);
+        localStorage.setItem('billdesk_permissions', JSON.stringify(permRes.data.permissions));
+      }
+    } catch (_e) {
+      // ignore
+    }
+
+    handleTriggerRefresh();
+  }
 
   async function checkUrlApprovalToken() {
     const params = new URLSearchParams(window.location.search);
@@ -98,6 +161,57 @@ export default function App() {
     loadAppStatus();
     loadDashboard();
     checkUrlApprovalToken();
+    loadPermissionsAndOrgs();
+
+    // Supabase auth state listener & auto-refresher
+    const supabase = createClient();
+    const { data: authListener } = supabase?.auth?.onAuthStateChange((event, session) => {
+      // Do not overwrite an active local team member or org session
+      const existingToken = localStorage.getItem('billdesk_auth_token');
+      const existingUserStr = localStorage.getItem('billdesk_user');
+      let existingUser = null;
+      try { existingUser = existingUserStr ? JSON.parse(existingUserStr) : null; } catch (_e) {}
+      const isTeamMemberSession = Boolean(existingUser?.memberId || (existingToken && !existingToken.includes('.')));
+
+      if (isTeamMemberSession) {
+        return; // Preserve team member session
+      }
+
+      if (session?.access_token) {
+        localStorage.setItem('billdesk_auth_token', session.access_token);
+        if (session.user) {
+          localStorage.setItem('billdesk_user', JSON.stringify(session.user));
+          setCurrentUser(session.user);
+        }
+      } else if (event === 'SIGNED_OUT') {
+        localStorage.removeItem('billdesk_auth_token');
+        localStorage.removeItem('billdesk_user');
+        localStorage.removeItem('billdesk_permissions');
+        localStorage.removeItem('billdesk_user_orgs');
+        setCurrentUser(null);
+        setPermissions(null);
+        setUserOrganizations([]);
+      }
+    }) || { data: { subscription: null } };
+
+    // Listen for auth-expired event from API requests
+    const handleAuthExpired = () => {
+      setIsAuthPageOpen(true);
+      setAuthPageInitialTab('login');
+    };
+    window.addEventListener('billdesk:auth-expired', handleAuthExpired);
+
+    // Listen for forced global logout event
+    const handleGlobalLogout = () => {
+      handleLogout();
+    };
+    window.addEventListener('billdesk:force-logout', handleGlobalLogout);
+
+    return () => {
+      authListener?.subscription?.unsubscribe();
+      window.removeEventListener('billdesk:auth-expired', handleAuthExpired);
+      window.removeEventListener('billdesk:force-logout', handleGlobalLogout);
+    };
   }, [refreshTrigger]);
 
   function handleTriggerRefresh() {
@@ -136,7 +250,20 @@ export default function App() {
 
     localStorage.setItem('billdesk_user', JSON.stringify(data.user));
     localStorage.setItem('billdesk_org', JSON.stringify(data.org));
+    localStorage.setItem('billdesk_org_id', data.org?.orgId || 'default');
     localStorage.setItem('billdesk_must_change_pwd', data.mustChangePassword ? 'true' : 'false');
+
+    if (data.permissions) {
+      setPermissions(data.permissions);
+      localStorage.setItem('billdesk_permissions', JSON.stringify(data.permissions));
+    }
+    if (data.userOrganizations) {
+      setUserOrganizations(data.userOrganizations);
+      localStorage.setItem('billdesk_user_orgs', JSON.stringify(data.userOrganizations));
+      if (data.userOrganizations.length > 1) {
+        setShowOrgSelectScreen(true);
+      }
+    }
 
     setIsAuthModalOpen(false);
     setIsAuthPageOpen(false);
@@ -150,15 +277,30 @@ export default function App() {
     alert('Password updated successfully! Welcome to your BillDesk workspace.');
   }
 
+  function handleDismissPasswordChange() {
+    setMustChangePassword(false);
+    localStorage.setItem('billdesk_must_change_pwd', 'false');
+    setActiveTab('dashboard');
+  }
+
   function handleLogout() {
+    try {
+      const supabase = createClient();
+      supabase?.auth?.signOut();
+    } catch (_e) {}
+
     localStorage.removeItem('billdesk_auth_token');
     localStorage.removeItem('billdesk_org_id');
     localStorage.removeItem('billdesk_user');
     localStorage.removeItem('billdesk_org');
     localStorage.removeItem('billdesk_must_change_pwd');
+    localStorage.removeItem('billdesk_permissions');
+    localStorage.removeItem('billdesk_user_orgs');
 
     setCurrentUser(null);
     setCurrentOrg(null);
+    setPermissions(null);
+    setUserOrganizations([]);
     setMustChangePassword(false);
     setIsGuestMode(false);
     setIsAuthPageOpen(true);
@@ -217,6 +359,23 @@ export default function App() {
     );
   }
 
+  // Flow 2: Multi-Organization Selection Screen
+  if (currentUser && showOrgSelectScreen && userOrganizations.length > 1) {
+    return (
+      <OrgSelectionScreen
+        organizations={userOrganizations}
+        currentUser={currentUser}
+        onSelectOrg={(selected) => {
+          handleSwitchOrg(selected);
+          setShowOrgSelectScreen(false);
+          setActiveTab('dashboard');
+        }}
+        onLogout={handleLogout}
+        onCancel={currentOrg ? () => setShowOrgSelectScreen(false) : null}
+      />
+    );
+  }
+
   return (
     <div className="app-layout">
       {/* URL Approval Notification Banner */}
@@ -252,6 +411,9 @@ export default function App() {
         onBrandClick={() => handleTabChange('dashboard')}
         currentUser={currentUser}
         currentOrg={currentOrg}
+        userOrganizations={userOrganizations}
+        onSwitchOrg={handleSwitchOrg}
+        onOpenOrgSelection={() => setShowOrgSelectScreen(true)}
         onOpenAuth={(tab) => handleOpenAuth(tab || 'login')}
         onLogout={handleLogout}
         onOpenChangePassword={() => setMustChangePassword(true)}
@@ -269,6 +431,8 @@ export default function App() {
           onOpenAdminApprovals={() => setIsAdminApprovalsOpen(true)}
           mobileOpen={mobileSidebarOpen}
           onCloseMobile={() => setMobileSidebarOpen(false)}
+          canDo={canDo}
+          canView={canView}
         />
 
         <main className="app-main-content">
@@ -278,52 +442,65 @@ export default function App() {
               documentId={viewingDocId}
               onBack={handleBackFromDoc}
               onDocUpdated={handleTriggerRefresh}
+              canDo={canDo}
+            />
+          ) : !canView(activeTab) ? (
+            <AccessDeniedView
+              moduleName={activeTab}
+              onBackToDashboard={() => {
+                const firstAllowed = ['dashboard', 'invoices', 'inventory', 'estimates', 'memos', 'settings'].find((t) => canView(t));
+                handleTabChange(firstAllowed || 'dashboard');
+              }}
             />
           ) : (
             <>
-              {activeTab === 'dashboard' && (
+              {activeTab === 'dashboard' && canView('dashboard') && (
                 <DashboardView
                   dashboardData={dashboardData}
                   systemStatus={systemStatus}
                   onOpenCreate={handleOpenCreate}
                   onViewDoc={handleViewDoc}
                   setActiveTab={handleTabChange}
+                  canDo={canDo}
                 />
               )}
 
-              {activeTab === 'invoices' && (
+              {activeTab === 'invoices' && canView('invoices') && (
                 <DocumentListView
                   docType="INVOICE"
                   onOpenCreate={handleOpenCreate}
                   onViewDoc={handleViewDoc}
                   refreshTrigger={refreshTrigger}
+                  canDo={canDo}
                 />
               )}
 
-              {activeTab === 'estimates' && (
+              {activeTab === 'estimates' && canView('estimates') && (
                 <DocumentListView
                   docType="ESTIMATE"
                   onOpenCreate={handleOpenCreate}
                   onViewDoc={handleViewDoc}
                   refreshTrigger={refreshTrigger}
+                  canDo={canDo}
                 />
               )}
 
-              {activeTab === 'memos' && (
+              {activeTab === 'memos' && canView('memos') && (
                 <DocumentListView
                   docType="MEMO"
                   onOpenCreate={handleOpenCreate}
                   onViewDoc={handleViewDoc}
                   refreshTrigger={refreshTrigger}
+                  canDo={canDo}
                 />
               )}
 
-              {activeTab === 'inventory' && (
-                <InventoryView refreshTrigger={refreshTrigger} />
+              {activeTab === 'inventory' && canView('inventory') && (
+                <InventoryView refreshTrigger={refreshTrigger} canDo={canDo} />
               )}
 
-              {activeTab === 'settings' && (
-                <SettingsView onSettingsSaved={handleTriggerRefresh} />
+              {activeTab === 'settings' && canView('settings') && (
+                <SettingsView onSettingsSaved={handleTriggerRefresh} canDo={canDo} />
               )}
             </>
           )}
@@ -357,6 +534,7 @@ export default function App() {
         isOpen={mustChangePassword && Boolean(currentUser)}
         user={currentUser || {}}
         onSuccess={handlePasswordChangeSuccess}
+        onClose={handleDismissPasswordChange}
       />
 
       {/* Admin Organization Approvals Portal */}

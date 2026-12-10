@@ -4,8 +4,10 @@ import { defineConfig } from 'vite'
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react()],
+  envDir: '../',
+  envPrefix: ['VITE_', 'NEXT_PUBLIC_'],
   server: {
-    port: 3000,
+    port: 3001,
     proxy: {
       '/api': {
         target: 'http://localhost:5050',

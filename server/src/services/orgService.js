@@ -12,15 +12,10 @@ const path = require('path');
 const crypto = require('crypto');
 const db = require('../db');
 const emailService = require('./emailService');
-const sheetProvisioner = require('./sheetProvisioner');
+const { hashPassword, verifyPassword, needsRehash } = require('../utils/password');
 
 const DATA_DIR = path.resolve(__dirname, '../../data');
 const LEGACY_JSON_FILE = path.join(DATA_DIR, 'organizations.json');
-
-function hashPassword(password) {
-  const salt = 'billdesk_salt_2026';
-  return crypto.createHash('sha256').update(password + salt).digest('hex');
-}
 
 function rowToOrg(row) {
   if (!row) return null;
@@ -122,23 +117,6 @@ function migrateFromJsonIfNeeded() {
 migrateFromJsonIfNeeded();
 
 /**
- * Onboard Google Sheet for approved organization using direct Google Sheets API (if configured)
- */
-async function setupOrgSpreadsheet(org) {
-  try {
-    const result = await sheetProvisioner.createOrganizationSpreadsheet({
-      orgId: org.orgId,
-      orgName: org.orgName,
-      ownerEmail: org.email,
-    });
-    return result.spreadsheetId;
-  } catch (err) {
-    console.error(`[Org Setup Error] Failed to create Google Sheet:`, err.message);
-    return `org_sheet_${org.orgId}`;
-  }
-}
-
-/**
  * Register a new organization (Pending Approval)
  */
 async function signupOrganization({
@@ -180,7 +158,10 @@ async function signupOrganization({
     throw new Error('An organization with this username, email or phone is already registered.');
   }
 
-  const orgId = `org_${Date.now()}`;
+  // Generate a distinct, clean, and unique Organization ID at signup
+  const orgSlug = cleanOrgName.replace(/[^a-zA-Z0-9]/g, '').slice(0, 4).toUpperCase() || 'ORG';
+  const orgRandomSuffix = crypto.randomBytes(3).toString('hex').toUpperCase();
+  const orgId = `org_${orgSlug.toLowerCase()}_${Date.now()}`;
   const approvalToken = crypto.randomBytes(24).toString('hex');
 
   const newOrg = {
@@ -211,7 +192,7 @@ async function signupOrganization({
 
   return {
     success: true,
-    message: 'Registration submitted successfully. Approval request sent to administrator (wolkensafe@gmail.com).',
+    message: `Registration submitted successfully. Approval request sent to administrator (${emailService.ADMIN_EMAIL}).`,
     orgId: newOrg.orgId,
     orgName: newOrg.orgName,
     username: newOrg.username,
@@ -245,17 +226,21 @@ async function approveOrganization(token) {
     };
   }
 
-  // 1. Setup organization spreadsheet database
-  const spreadsheetId = await setupOrgSpreadsheet(org);
-
-  // 2. Activate organization
+  // 1. Activate organization
   org.status = 'APPROVED';
   org.approvedAt = new Date().toISOString();
-  org.spreadsheetId = spreadsheetId;
   org.passwordHash = hashPassword('admin123');
   org.mustChangePassword = true;
 
   saveOrg(org);
+
+  // 2. Seed default RBAC roles for this organization
+  try {
+    const rbacService = require('./rbacService');
+    rbacService.seedDefaultRoles(org.orgId);
+  } catch (err) {
+    console.warn('[approveOrganization] Could not seed roles:', err.message);
+  }
 
   // 3. Send welcome & credentials email
   await emailService.sendOrganizationApprovedEmail(org);
@@ -307,6 +292,37 @@ async function login({ userId, password }) {
   const cleanUserId = String(userId).trim();
   const cleanPhoneInput = cleanUserId.replace(/[^\d+]/g, '');
 
+  const rbacService = require('./rbacService');
+
+  // 1. Check if login matches a team member
+  const memberLogin = rbacService.loginMember(cleanUserId, password);
+  if (memberLogin) {
+    const sessionToken = crypto.randomBytes(32).toString('hex');
+    db.prepare('UPDATE org_members SET session_token = ? WHERE member_id = ?').run(sessionToken, memberLogin.member.memberId);
+    const org = getAllOrgs().find((o) => o.orgId === memberLogin.orgId);
+    const userOrgs = getUserOrganizations(memberLogin.member.employeeId || memberLogin.member.email);
+
+    return {
+      token: sessionToken,
+      user: {
+        userId: memberLogin.member.employeeId || memberLogin.member.email,
+        employeeId: memberLogin.member.employeeId || '',
+        username: memberLogin.member.name,
+        contactName: memberLogin.member.name,
+        email: memberLogin.member.email || '',
+        phone: memberLogin.member.phone || '',
+        logo: memberLogin.orgLogo || '',
+        role: memberLogin.member.roleName || 'member',
+        memberId: memberLogin.member.memberId,
+      },
+      org: org ? sanitizeOrg(org) : { orgId: memberLogin.orgId, orgName: memberLogin.orgName, logo: memberLogin.orgLogo },
+      userOrganizations: userOrgs,
+      permissions: memberLogin.permissions,
+      mustChangePassword: Boolean(memberLogin.member.mustChangePassword),
+    };
+  }
+
+  // 2. Check if login matches organization owner
   const orgs = getAllOrgs();
   const org = orgs.find((o) => {
     const emailMatch = o.email && o.email.toLowerCase() === cleanUserId.toLowerCase();
@@ -321,24 +337,36 @@ async function login({ userId, password }) {
   }
 
   if (org.status === 'PENDING_APPROVAL') {
-    throw new Error('Your organization registration is currently pending administrator approval (wolkensafe@gmail.com). You will receive your login details once approved.');
+    throw new Error(`Your organization registration is currently pending administrator approval (${emailService.ADMIN_EMAIL}). You will receive your login details once approved.`);
   }
 
   if (org.status === 'REJECTED') {
-    throw new Error('Your organization registration was not approved. Please contact wolkensafe@gmail.com.');
+    throw new Error(`Your organization registration was not approved. Please contact ${emailService.ADMIN_EMAIL}.`);
   }
 
-  const inputHash = hashPassword(password);
-  const isValidPassword = inputHash === org.passwordHash || (org.mustChangePassword && password === 'admin123');
+  const isValidPassword =
+    verifyPassword(password, org.passwordHash) ||
+    (org.mustChangePassword && password === 'admin123');
 
   if (!isValidPassword) {
     throw new Error('Invalid User ID or Password.');
   }
 
+  // Transparently upgrade legacy SHA-256 hash to per-user salted scrypt
+  if (needsRehash(org.passwordHash) && verifyPassword(password, org.passwordHash)) {
+    org.passwordHash = hashPassword(password);
+  }
+
+  // Ensure default roles are seeded for this org
+  rbacService.seedDefaultRoles(org.orgId);
+  const ownerPermissions = rbacService.getMemberPermissions(org.orgId, null);
+
   // Create simple auth session token
   const sessionToken = crypto.randomBytes(32).toString('hex');
   org.currentSessionToken = sessionToken;
   saveOrg(org);
+
+  const userOrgs = getUserOrganizations(org.email);
 
   return {
     token: sessionToken,
@@ -349,15 +377,18 @@ async function login({ userId, password }) {
       contactName: org.contactName || org.username,
       email: org.email,
       logo: org.logo || '',
-      role: 'ORG_ADMIN',
+      role: 'owner',
     },
     org: sanitizeOrg(org),
+    userOrganizations: userOrgs,
+    permissions: ownerPermissions,
     mustChangePassword: Boolean(org.mustChangePassword),
   };
 }
 
 /**
- * Change password (Mandatory on first login after admin123)
+ * Change password (Mandatory on first login after temporary password)
+ * Supports both organization owners and team members.
  */
 async function changePassword({ userId, currentPassword, newPassword, confirmPassword }) {
   if (!userId || !currentPassword || !newPassword) {
@@ -374,28 +405,82 @@ async function changePassword({ userId, currentPassword, newPassword, confirmPas
 
   const cleanUserId = String(userId).trim();
   const cleanPhoneInput = cleanUserId.replace(/[^\d+]/g, '');
+  const digitsOnly = cleanUserId.replace(/\D/g, '');
 
+  // 1. Check if user is a team member in org_members
+  const member = db.prepare(`
+    SELECT m.*, r.name as role_name
+    FROM org_members m
+    JOIN roles r ON r.role_id = m.role_id
+    WHERE m.member_id = ?
+       OR LOWER(m.employee_id) = ?
+       OR (m.email != '' AND LOWER(m.email) = ?)
+       OR (m.phone != '' AND (m.phone = ? OR REPLACE(REPLACE(m.phone, '+', ''), ' ', '') = ? OR (LENGTH(?) >= 10 AND REPLACE(m.phone, '+', '') LIKE '%' || ?)))
+       OR LOWER(m.name) = ?
+  `).get(cleanUserId, cleanUserId.toLowerCase(), cleanUserId.toLowerCase(), cleanUserId, digitsOnly, digitsOnly, digitsOnly, cleanUserId.toLowerCase());
+
+  if (member) {
+    const isCurrentValid =
+      verifyPassword(currentPassword, member.password_hash) ||
+      (member.must_change_password && (currentPassword === 'member123' || currentPassword === 'admin123'));
+
+    if (!isCurrentValid) {
+      throw new Error('Current password is incorrect.');
+    }
+
+    if (newPassword === 'admin123' || newPassword === 'member123') {
+      throw new Error('Please choose a different password than the default temporary password.');
+    }
+
+    db.prepare(`
+      UPDATE org_members
+      SET password_hash = ?, must_change_password = 0
+      WHERE member_id = ?
+    `).run(hashPassword(newPassword), member.member_id);
+
+    return {
+      success: true,
+      message: 'Password updated successfully! You can now access your full BillDesk workspace.',
+      mustChangePassword: false,
+    };
+  }
+
+  // 2. Fall back to organization owner check
   const orgs = getAllOrgs();
-  const org = orgs.find((o) => {
+  let org = orgs.find((o) => {
     const emailMatch = o.email && o.email.toLowerCase() === cleanUserId.toLowerCase();
     const phoneMatch = cleanPhoneInput && o.phone && o.phone.replace(/[^\d+]/g, '') === cleanPhoneInput;
     const usernameMatch = o.username && o.username.toLowerCase() === cleanUserId.toLowerCase();
-    return emailMatch || phoneMatch || usernameMatch;
+    const orgIdMatch = o.orgId && o.orgId.toLowerCase() === cleanUserId.toLowerCase();
+    const orgNameMatch = o.orgName && o.orgName.toLowerCase() === cleanUserId.toLowerCase();
+    const userIdMatch = o.userId && o.userId.toLowerCase() === cleanUserId.toLowerCase();
+    return emailMatch || phoneMatch || usernameMatch || orgIdMatch || orgNameMatch || userIdMatch;
   });
+
+  // 3. Fallback: check settings org email or primary default organization
+  if (!org) {
+    const settingsEmail = db.prepare("SELECT value FROM settings WHERE key = 'org_email'").get()?.value;
+    if (settingsEmail && (cleanUserId.toLowerCase() === settingsEmail.toLowerCase() || cleanUserId === 'default')) {
+      org = orgs.find((o) => o.email && o.email.toLowerCase() === settingsEmail.toLowerCase()) || orgs[0];
+    } else if (cleanUserId === 'default' || cleanUserId === '') {
+      org = orgs[0];
+    }
+  }
 
   if (!org) {
     throw new Error('User not found.');
   }
 
-  const inputCurrentHash = hashPassword(currentPassword);
-  const isCurrentValid = inputCurrentHash === org.passwordHash || (org.mustChangePassword && currentPassword === 'admin123');
+  const isCurrentValid =
+    verifyPassword(currentPassword, org.passwordHash) ||
+    (org.mustChangePassword && (currentPassword === 'admin123' || currentPassword === 'member123'));
 
   if (!isCurrentValid) {
     throw new Error('Current password is incorrect.');
   }
 
-  if (newPassword === 'admin123') {
-    throw new Error('Please choose a different password than the default "admin123".');
+  if (newPassword === 'admin123' || newPassword === 'member123') {
+    throw new Error('Please choose a different password than the default temporary password.');
   }
 
   org.passwordHash = hashPassword(newPassword);
@@ -403,6 +488,12 @@ async function changePassword({ userId, currentPassword, newPassword, confirmPas
   org.passwordChangedAt = new Date().toISOString();
 
   saveOrg(org);
+
+  // Sync to database
+  try {
+    db.prepare('UPDATE organizations SET password_hash = ?, must_change_password = 0 WHERE org_id = ?')
+      .run(org.passwordHash, org.orgId);
+  } catch (_e) {}
 
   return {
     success: true,
@@ -431,11 +522,70 @@ function sanitizeOrg(org) {
 /**
  * List all organizations (for admin review)
  */
-function listOrganizations() {
-  return getAllOrgs().map((o) => ({
-    ...sanitizeOrg(o),
-    approvalToken: o.approvalToken,
-  }));
+function listOrganizations({ includeTokens = false } = {}) {
+  return getAllOrgs().map((o) =>
+    includeTokens
+      ? { ...sanitizeOrg(o), approvalToken: o.approvalToken }
+      : sanitizeOrg(o)
+  );
+}
+
+/**
+ * Get all organizations associated with a user (as owner or team member).
+ */
+function getUserOrganizations(emailOrPhone) {
+  if (!emailOrPhone) return [];
+  const clean = String(emailOrPhone).trim().toLowerCase();
+  const cleanPhone = clean.replace(/[^\d+]/g, '');
+
+  const userOrgs = [];
+  const seenOrgIds = new Set();
+
+  // 1. Orgs owned by this user
+  const allOrgs = getAllOrgs();
+  for (const org of allOrgs) {
+    if (org.status !== 'APPROVED') continue;
+    const emailMatch = org.email && org.email.toLowerCase() === clean;
+    const phoneMatch = cleanPhone && org.phone && org.phone.replace(/[^\d+]/g, '') === cleanPhone;
+    if (emailMatch || phoneMatch) {
+      userOrgs.push({
+        orgId: org.orgId,
+        orgName: org.orgName,
+        logo: org.logo || '',
+        role: 'owner',
+        isOwner: true,
+      });
+      seenOrgIds.add(org.orgId);
+    }
+  }
+
+  // 2. Orgs where this user is an active team member
+  try {
+    const memberRows = db.prepare(`
+      SELECT m.org_id, m.role_id, r.name as role_name, o.org_name, o.logo as org_logo
+      FROM org_members m
+      JOIN roles r ON r.role_id = m.role_id
+      JOIN organizations o ON o.org_id = m.org_id
+      WHERE (LOWER(m.email) = ? OR LOWER(m.employee_id) = ?) AND m.status = 'ACTIVE'
+    `).all(clean, clean);
+
+    for (const row of memberRows) {
+      if (!seenOrgIds.has(row.org_id)) {
+        userOrgs.push({
+          orgId: row.org_id,
+          orgName: row.org_name,
+          logo: row.org_logo || '',
+          role: row.role_name,
+          isOwner: false,
+        });
+        seenOrgIds.add(row.org_id);
+      }
+    }
+  } catch (_e) {
+    // If org_members table doesn't exist yet, ignore
+  }
+
+  return userOrgs;
 }
 
 module.exports = {
@@ -446,4 +596,5 @@ module.exports = {
   changePassword,
   findByToken,
   listOrganizations,
+  getUserOrganizations,
 };

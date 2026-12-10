@@ -107,8 +107,19 @@ function getOrgDb(orgId) {
   }
 
   const dbPath = path.join(orgsDir, `${orgId}.db`);
+  const isNew = !fs.existsSync(dbPath);
   const db = new Database(dbPath);
   configureDb(db);
+
+  if (isNew || db.pragma('user_version', { simple: true }) === 0) {
+    try {
+      const { migrateOrgDb } = require('./migrate');
+      migrateOrgDb(db);
+    } catch (migErr) {
+      console.warn(`[getOrgDb] Auto-migration error for ${orgId}:`, migErr.message);
+    }
+  }
+
   orgLruCache.set(orgId, db);
   return db;
 }

@@ -2,7 +2,7 @@ const productService = require('./productService');
 const documentService = require('./documentService');
 
 /**
- * Calculates dashboard metrics from Google Sheets data:
+ * Calculates dashboard metrics:
  * - Total invoiced
  * - Outstanding (unpaid invoices)
  * - Number of estimates
@@ -22,13 +22,21 @@ async function getDashboardSummary() {
   const estimates = documents.filter((d) => String(d.doc_type).toUpperCase() === 'ESTIMATE');
   const memos = documents.filter((d) => String(d.doc_type).toUpperCase() === 'MEMO');
 
-  // 1. Total Invoiced (sum of total for all invoices)
-  const totalInvoiced = invoices.reduce((sum, inv) => sum + (parseFloat(inv.total) || 0), 0);
-
-  // 2. Outstanding / Unpaid (sum of total for invoices where status !== 'PAID')
-  const outstanding = invoices
-    .filter((inv) => String(inv.status).toUpperCase() !== 'PAID')
+  // 1. Total Invoiced (sum of total for all active/non-cancelled invoices)
+  const totalInvoiced = invoices
+    .filter((inv) => String(inv.status).toUpperCase() !== 'CANCELLED')
     .reduce((sum, inv) => sum + (parseFloat(inv.total) || 0), 0);
+
+  // 2. Outstanding / Unpaid (sum of balance_due or total for active invoices that are not PAID and not CANCELLED)
+  const outstanding = invoices
+    .filter((inv) => {
+      const st = String(inv.status).toUpperCase();
+      return st !== 'PAID' && st !== 'CANCELLED';
+    })
+    .reduce((sum, inv) => {
+      const balance = inv.balance_due !== undefined ? parseFloat(inv.balance_due) : (parseFloat(inv.total) || 0);
+      return sum + balance;
+    }, 0);
 
   // 3. Number of Estimates
   const numberOfEstimates = estimates.length;

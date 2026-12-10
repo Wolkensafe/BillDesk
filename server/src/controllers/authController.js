@@ -1,3 +1,5 @@
+'use strict';
+
 const orgService = require('../services/orgService');
 
 /**
@@ -44,9 +46,21 @@ async function login(req, res, next) {
  */
 async function changePassword(req, res, next) {
   try {
+    if (!req.user || req.isGuest) {
+      return res.status(401).json({ success: false, error: 'Authentication required' });
+    }
     const { userId, currentPassword, newPassword, confirmPassword } = req.body;
+    const allowedIds = new Set(
+      [req.memberId, req.user.memberId, req.user.employeeId, req.user.orgId, req.user.email, req.user.userId]
+        .filter(Boolean)
+        .map((v) => String(v).toLowerCase())
+    );
+    if (userId && !allowedIds.has(String(userId).toLowerCase())) {
+      return res.status(403).json({ success: false, error: 'Forbidden: cannot change another user password' });
+    }
+    const effectiveUserId = userId || req.memberId || req.user.orgId || req.user.email;
     const result = await orgService.changePassword({
-      userId,
+      userId: effectiveUserId,
       currentPassword,
       newPassword,
       confirmPassword,
@@ -58,56 +72,12 @@ async function changePassword(req, res, next) {
 }
 
 /**
- * Handle organization approval (supports both browser 1-click links and API calls)
+ * Handle organization approval
  */
 async function approve(req, res, next) {
   try {
     const token = req.query.token || req.body.token;
     const result = await orgService.approveOrganization(token);
-
-    // If request accepts HTML (direct click from email in browser), render pretty page
-    if (req.accepts('html') && !req.xhr && !req.headers['x-requested-with']) {
-      return res.send(`
-        <!DOCTYPE html>
-        <html lang="en">
-        <head>
-          <meta charset="UTF-8">
-          <meta name="viewport" content="width=device-width, initial-scale=1.0">
-          <title>Organization Approved — BillDesk</title>
-          <style>
-            body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #0f172a; color: #f8fafc; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 20px; box-sizing: border-box; }
-            .card { background: #1e293b; border: 1px solid #334155; border-radius: 12px; max-width: 520px; width: 100%; padding: 32px; box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.5); text-align: center; }
-            .icon { width: 64px; height: 64px; background: rgba(16, 185, 129, 0.15); color: #10b981; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 32px; margin: 0 auto 20px; border: 1px solid rgba(16, 185, 129, 0.3); }
-            h1 { font-size: 24px; margin: 0 0 12px; color: #f8fafc; }
-            p { color: #94a3b8; font-size: 15px; line-height: 1.5; margin: 0 0 24px; }
-            .details { background: #0f172a; border: 1px solid #334155; border-radius: 8px; padding: 16px; text-align: left; margin-bottom: 24px; font-size: 14px; }
-            .details-row { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid #1e293b; }
-            .details-row:last-child { border-bottom: none; }
-            .label { color: #64748b; }
-            .val { color: #e2e8f0; font-weight: 600; }
-            .btn { display: inline-block; background: #3b82f6; color: white; text-decoration: none; padding: 12px 28px; border-radius: 8px; font-weight: 600; font-size: 15px; transition: background 0.2s; }
-            .btn:hover { background: #2563eb; }
-          </style>
-        </head>
-        <body>
-          <div class="card">
-            <div class="icon">✓</div>
-            <h1>Organization Approved!</h1>
-            <p><strong>${result.org.orgName}</strong> has been successfully approved. Welcome email with login credentials has been dispatched.</p>
-            <div class="details">
-              <div class="details-row"><span class="label">Organization ID:</span><span class="val">${result.org.orgId}</span></div>
-              <div class="details-row"><span class="label">User ID (Email):</span><span class="val">${result.org.email}</span></div>
-              <div class="details-row"><span class="label">User ID (Phone):</span><span class="val">${result.org.phone}</span></div>
-              <div class="details-row"><span class="label">Default Password:</span><span class="val" style="color: #60a5fa; font-family: monospace;">admin123</span></div>
-              <div class="details-row"><span class="label">Database:</span><span class="val">${result.org.spreadsheetId || 'Connected'}</span></div>
-            </div>
-            <a href="http://localhost:3002" class="btn">Open BillDesk App</a>
-          </div>
-        </body>
-        </html>
-      `);
-    }
-
     res.json(result);
   } catch (err) {
     next(err);
@@ -133,7 +103,17 @@ async function reject(req, res, next) {
  */
 async function listOrganizations(req, res, next) {
   try {
-    const list = orgService.listOrganizations();
+    if (!req.user || req.isGuest) {
+      return res.status(401).json({ success: false, error: 'Authentication required' });
+    }
+    const adminEmails = [process.env.ADMIN_EMAIL, process.env.PROVISIONING_EMAIL]
+      .filter(Boolean)
+      .map((e) => e.trim().toLowerCase());
+    const userEmail = String(req.user.email || '').trim().toLowerCase();
+    if (!userEmail || !adminEmails.includes(userEmail)) {
+      return res.status(403).json({ success: false, error: 'Forbidden: Admin access required' });
+    }
+    const list = orgService.listOrganizations({ includeTokens: true });
     res.json({ success: true, data: list });
   } catch (err) {
     next(err);

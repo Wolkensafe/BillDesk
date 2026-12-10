@@ -8,11 +8,14 @@ export default function DocumentListView({
   onOpenCreate,
   onViewDoc,
   refreshTrigger,
+  canDo = () => true,
 }) {
   const [documents, setDocuments] = useState([]);
   const [loading, setLoading] = useState(false);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
+
+  const modKey = docType === 'INVOICE' ? 'invoices' : docType === 'ESTIMATE' ? 'estimates' : 'memos';
 
   useEffect(() => {
     loadDocuments();
@@ -84,12 +87,14 @@ export default function DocumentListView({
           </p>
         </div>
 
-        <button
-          className="btn btn-primary"
-          onClick={() => onOpenCreate(docType)}
-        >
-          <Plus size={16} /> New {docType === 'INVOICE' ? 'Invoice' : docType === 'ESTIMATE' ? 'Estimate' : 'Memo'}
-        </button>
+        {canDo(modKey, 'create') && (
+          <button
+            className="btn btn-primary"
+            onClick={() => onOpenCreate(docType)}
+          >
+            <Plus size={16} /> New {docType === 'INVOICE' ? 'Invoice' : docType === 'ESTIMATE' ? 'Estimate' : 'Memo'}
+          </button>
+        )}
       </div>
 
       {/* Filter and Search Bar */}
@@ -186,7 +191,7 @@ export default function DocumentListView({
                         <Eye size={14} /> View
                       </button>
 
-                      {docType === 'ESTIMATE' && item.status !== 'CONVERTED' && (
+                      {docType === 'ESTIMATE' && item.status !== 'CONVERTED' && canDo('estimates', 'convert_to_invoice') && (
                         <button
                           className="btn btn-success btn-sm"
                           onClick={() => handleConvert(item.doc_id)}

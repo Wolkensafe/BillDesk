@@ -1,22 +1,22 @@
-const { isConfigured } = require('../services/sheetService');
-const { getSheetId, getCredentialsPath } = require('../config/googleSheets');
+'use strict';
+
+const supabaseAdapter = require('../services/supabaseAdapter');
 
 function getStatus(req, res) {
-  const sheetId = getSheetId() || null;
-  const keyPath = getCredentialsPath();
-
+  const isSupabase = supabaseAdapter.isConfigured();
   res.json({
     success: true,
     data: {
       status: 'online',
       app: 'BillDesk API',
       version: '1.0.0',
-      database: 'SQLite (billdesk.db)',
+      database: isSupabase ? 'Supabase' : 'SQLite',
       isDatabaseConnected: true,
-      mode: 'SQLITE',
-      sheetId: sheetId ? `${sheetId.slice(0, 5)}...${sheetId.slice(-4)}` : null,
-      credentialsPath: keyPath,
-      instructions: 'BillDesk is running on SQLite database.',
+      mode: isSupabase ? 'SUPABASE' : 'SQLITE',
+      tenant: req.orgId || (req.isGuest ? 'guest (demo)' : 'default'),
+      instructions: isSupabase
+        ? 'BillDesk is running on Supabase database.'
+        : 'BillDesk is running on SQLite database.',
     },
   });
 }

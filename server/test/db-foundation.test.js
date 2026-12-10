@@ -66,14 +66,14 @@ async function run() {
     try {
       const secondSysRun = migrateSystemDb(sysDb);
       assert.strictEqual(secondSysRun.applied.length, 0);
-      assert.strictEqual(sysDb.pragma('user_version', { simple: true }), 1);
+      assert.strictEqual(sysDb.pragma('user_version', { simple: true }), 2);
     } finally {
       sysCleanup();
     }
   });
 
   // ── 2. user_version is correct ──────────────────────────────
-  await test('PRAGMA user_version is correct after migration (equals 1)', async () => {
+  await test('PRAGMA user_version is correct after migration (equals 1 for org, 2 for system)', async () => {
     const { db, cleanup } = createTempOrgDb('org_version_test');
     try {
       const v = db.pragma('user_version', { simple: true });
@@ -85,7 +85,7 @@ async function run() {
     const { db: sysDb, cleanup: sysCleanup } = createTempSystemDb();
     try {
       const v = sysDb.pragma('user_version', { simple: true });
-      assert.strictEqual(v, 1, `Expected system user_version 1, got ${v}`);
+      assert.strictEqual(v, 2, `Expected system user_version 2, got ${v}`);
     } finally {
       sysCleanup();
     }

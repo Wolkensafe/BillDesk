@@ -1,6 +1,14 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { formatCurrency } from '../../utils/formatters';
 
+/**
+ * Autocomplete — floating popup rendered via React Portal so it always
+ * escapes table cells, modals, and overflow:hidden containers.
+ *
+ * The popup is positioned with fixed coordinates derived from the input's
+ * bounding rect, so it floats above everything else on the page.
+ */
 export default function Autocomplete({
   items = [],
   value = '',
@@ -14,35 +22,78 @@ export default function Autocomplete({
 }) {
   const [isOpen, setIsOpen] = useState(false);
   const [highlightIndex, setHighlightIndex] = useState(0);
-  const containerRef = useRef(null);
+  const [popupStyle, setPopupStyle] = useState({});
+  const inputRef = useRef(null);
+  const popupRef = useRef(null);
 
-  // Filter items matching typed text
+  // Filter matching items
   const filtered = items.filter((item) => {
     if (!value || typeof value !== 'string') return true;
     const query = value.toLowerCase().trim();
     return filterKeys.some((k) =>
-      String(item[k] || '')
-        .toLowerCase()
-        .includes(query)
+      String(item[k] || '').toLowerCase().includes(query)
     );
   });
 
+  // Reposition popup relative to the input element
+  const reposition = useCallback(() => {
+    if (!inputRef.current) return;
+    const rect = inputRef.current.getBoundingClientRect();
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const spaceAbove = rect.top;
+    const popupH = Math.min(filtered.length * 72, 280);
+
+    // Prefer below; flip above if not enough space
+    const showAbove = spaceBelow < popupH + 8 && spaceAbove > popupH + 8;
+
+    setPopupStyle({
+      position: 'fixed',
+      left: rect.left,
+      width: Math.max(rect.width, 300),
+      zIndex: 9999,
+      ...(showAbove
+        ? { bottom: window.innerHeight - rect.top + 4 }
+        : { top: rect.bottom + 4 }),
+    });
+  }, [filtered.length]);
+
+  function openPopup() {
+    reposition();
+    setIsOpen(true);
+    setHighlightIndex(0);
+  }
+
+  // Close on outside click
   useEffect(() => {
-    function handleClickOutside(e) {
-      if (containerRef.current && !containerRef.current.contains(e.target)) {
+    function handleOutside(e) {
+      if (
+        inputRef.current && !inputRef.current.contains(e.target) &&
+        popupRef.current && !popupRef.current.contains(e.target)
+      ) {
         setIsOpen(false);
       }
     }
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
   }, []);
+
+  // Reposition on scroll / resize
+  useEffect(() => {
+    if (!isOpen) return;
+    const handler = () => reposition();
+    window.addEventListener('scroll', handler, true);
+    window.addEventListener('resize', handler);
+    return () => {
+      window.removeEventListener('scroll', handler, true);
+      window.removeEventListener('resize', handler);
+    };
+  }, [isOpen, reposition]);
 
   function handleKeyDown(e) {
     if (!isOpen && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
-      setIsOpen(true);
+      openPopup();
       return;
     }
-
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       setHighlightIndex((prev) => (prev + 1) % (filtered.length || 1));
@@ -64,69 +115,77 @@ export default function Autocomplete({
     setIsOpen(false);
   }
 
+  const popup = isOpen && filtered.length > 0 && createPortal(
+    <div
+      ref={popupRef}
+      className="autocomplete-popup"
+      style={popupStyle}
+    >
+      {filtered.slice(0, 10).map((item, index) => (
+        <div
+          key={item.product_id || item.customer_id || item.id || index}
+          className={`autocomplete-item ${index === highlightIndex ? 'highlighted' : ''}`}
+          onMouseDown={(e) => {
+            e.preventDefault();
+            handleSelectItem(item);
+          }}
+          onMouseEnter={() => setHighlightIndex(index)}
+        >
+          {renderItem ? (
+            renderItem(item)
+          ) : (
+            <>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontWeight: 600, fontSize: '0.875rem', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {item[displayKey]}
+                </div>
+                <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '1px' }}>
+                  {item[secondaryKey]}
+                </div>
+              </div>
+              {item.price !== undefined && (
+                <div style={{ textAlign: 'right', flexShrink: 0, marginLeft: '12px' }}>
+                  <div style={{ fontWeight: 700, color: 'var(--color-primary)', fontSize: '0.875rem' }}>
+                    {formatCurrency(item.price)}
+                  </div>
+                  {item.stock_qty !== undefined && (
+                    <div
+                      style={{
+                        fontSize: '0.7rem',
+                        color: item.is_low_stock ? 'var(--color-danger)' : 'var(--color-success)',
+                        fontWeight: 600,
+                      }}
+                    >
+                      Stock: {item.stock_qty} {item.unit || ''}
+                    </div>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      ))}
+    </div>,
+    document.body
+  );
+
   return (
-    <div className="autocomplete-container" ref={containerRef}>
+    <div className="autocomplete-container">
       <input
+        ref={inputRef}
         type="text"
         className="form-input"
         value={value}
         onChange={(e) => {
           onChange(e.target.value);
-          setIsOpen(true);
-          setHighlightIndex(0);
+          openPopup();
         }}
-        onFocus={() => setIsOpen(true)}
+        onFocus={openPopup}
         onKeyDown={handleKeyDown}
         placeholder={placeholder}
         autoComplete="off"
       />
-      {isOpen && filtered.length > 0 && (
-        <div className="autocomplete-dropdown">
-          {filtered.slice(0, 10).map((item, index) => (
-            <div
-              key={item.product_id || item.id || index}
-              className={`autocomplete-item ${index === highlightIndex ? 'highlighted' : ''}`}
-              onMouseDown={(e) => {
-                e.preventDefault();
-                handleSelectItem(item);
-              }}
-              onClick={() => handleSelectItem(item)}
-              onMouseEnter={() => setHighlightIndex(index)}
-            >
-              {renderItem ? (
-                renderItem(item)
-              ) : (
-                <>
-                  <div>
-                    <div style={{ fontWeight: 600, fontSize: '0.875rem' }}>{item[displayKey]}</div>
-                    <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                      {item[secondaryKey]}
-                    </div>
-                  </div>
-                  {item.price !== undefined && (
-                    <div style={{ textAlign: 'right' }}>
-                      <div style={{ fontWeight: 700, color: 'var(--color-primary)' }}>
-                        {formatCurrency(item.price)}
-                      </div>
-                      {item.stock_qty !== undefined && (
-                        <div
-                          style={{
-                            fontSize: '0.7rem',
-                            color: item.is_low_stock ? 'var(--color-danger)' : 'var(--color-success)',
-                            fontWeight: 600,
-                          }}
-                        >
-                          Stock: {item.stock_qty} {item.unit || ''}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
+      {popup}
     </div>
   );
 }

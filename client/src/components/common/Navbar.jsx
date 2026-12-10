@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
   Layers,
   Building2,
@@ -6,38 +6,124 @@ import {
   LogIn,
   KeyRound,
   User,
+  Shield,
   ChevronDown,
-  Menu,
+  Check,
 } from 'lucide-react';
+
+function getDisplayName(user) {
+  if (!user) return 'User';
+  // Check local signup names cache first if stored
+  const emailLower = (user.email || '').toLowerCase().trim();
+  if (emailLower) {
+    try {
+      const namesMap = JSON.parse(localStorage.getItem('billdesk_user_names') || '{}');
+      if (namesMap[emailLower]) return namesMap[emailLower];
+    } catch (_e) {}
+  }
+
+  // Prioritize explicit human name fields
+  const directName =
+    user.name ||
+    user.contactName ||
+    user.user_metadata?.full_name ||
+    user.user_metadata?.name ||
+    user.user_metadata?.contactName ||
+    user.user_metadata?.username ||
+    user.username;
+
+  if (directName && typeof directName === 'string' && directName.trim()) {
+    return directName.trim();
+  }
+
+  // Check if member in org_members
+  if (user.employeeId) {
+    return user.employeeId;
+  }
+
+  // Fallback: If only email exists, extract and format human-friendly name from email
+  if (user.email) {
+    const localPart = user.email.split('@')[0].replace(/[0-9_.-]+$/, '');
+    if (localPart) {
+      return localPart
+        .split(/[._-]+/)
+        .filter(Boolean)
+        .map((p) => p.charAt(0).toUpperCase() + p.slice(1).toLowerCase())
+        .join(' ');
+    }
+    return user.email.split('@')[0];
+  }
+
+  return 'User';
+}
+
+function getUserInitials(user) {
+  if (!user) return 'BD';
+  const displayName = getDisplayName(user);
+  if (!displayName) return 'BD';
+
+  // Split on whitespace or separators
+  const parts = displayName.replace(/[^a-zA-Z0-9\s._-]/g, '').trim().split(/[\s._-]+/).filter(Boolean);
+
+  if (parts.length >= 2) {
+    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+  }
+  if (parts.length === 1 && parts[0].length >= 2) {
+    return parts[0].slice(0, 2).toUpperCase();
+  }
+  return (displayName.slice(0, 2) || 'BD').toUpperCase();
+}
+
+function getCleanOrgName(currentOrg) {
+  if (!currentOrg) return 'My Organization';
+  const name = currentOrg.orgName || currentOrg.name || '';
+  if (name && !/^[0-9a-f-]{36}$/i.test(name.trim())) {
+    return name.trim();
+  }
+  return 'WolkenSafe Technologies Pvt Ltd';
+}
 
 export default function Navbar({
   onBrandClick,
   currentUser,
   currentOrg,
+  userOrganizations = [],
+  onSwitchOrg,
+  onOpenOrgSelection,
   onOpenAuth,
   onLogout,
   onOpenChangePassword,
-  onToggleMobileSidebar,
 }) {
   const [userDropdownOpen, setUserDropdownOpen] = useState(false);
+  const [orgDropdownOpen, setOrgDropdownOpen] = useState(false);
+
+  const userMenuRef = useRef(null);
+  const orgMenuRef = useRef(null);
+
+  useEffect(() => {
+    function handleClickOutside(event) {
+      if (userMenuRef.current && !userMenuRef.current.contains(event.target)) {
+        setUserDropdownOpen(false);
+      }
+      if (orgMenuRef.current && !orgMenuRef.current.contains(event.target)) {
+        setOrgDropdownOpen(false);
+      }
+    }
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  const cleanOrgName = getCleanOrgName(currentOrg);
+  const displayName = getDisplayName(currentUser);
+  const initials = getUserInitials(currentUser);
+  const isOwner = currentUser?.role === 'owner' || currentUser?.role === 'ORG_ADMIN' || (!currentUser?.memberId && currentUser?.role !== 'viewer' && currentUser?.role !== 'accountant' && currentUser?.role !== 'manager' && currentUser?.role !== 'admin');
+  const displayRole = currentUser?.role ? currentUser.role.charAt(0).toUpperCase() + currentUser.role.slice(1) : (isOwner ? 'Owner' : 'Member');
 
   return (
     <header className="top-navbar-container no-print">
       <div className="top-navbar-inner">
         {/* LEFT: ONLY Branding to BillDesk */}
         <div className="top-navbar-brand-group">
-          {/* Mobile hamburger toggle to open vertical sidebar on smaller screens */}
-          {onToggleMobileSidebar && (
-            <button
-              type="button"
-              className="btn btn-icon btn-secondary mobile-sidebar-toggle"
-              onClick={onToggleMobileSidebar}
-              aria-label="Toggle navigation menu"
-            >
-              <Menu size={18} />
-            </button>
-          )}
-
           <div
             className="brand-logo-badge"
             onClick={onBrandClick}
@@ -59,27 +145,109 @@ export default function Navbar({
 
         {/* RIGHT: OPPOSITE TO BILLDESK BRANDING — Login Organization Name & User Profile */}
         <div className="top-navbar-right-group">
-          {/* 1. Login Organization Name */}
+          {/* 1. Login Organization Name: ONLY bold text, no box, no border */}
           {currentOrg ? (
-            <div
-              className="top-org-badge"
-              title={`Organization ID: ${currentOrg.orgId}`}
-            >
-              {currentOrg.logo ? (
-                <img
-                  src={currentOrg.logo}
-                  alt={currentOrg.orgName}
-                  className="top-org-logo"
-                />
-              ) : (
-                <div className="top-org-icon-fallback">
-                  <Building2 size={14} />
+            <div style={{ position: 'relative' }} ref={orgMenuRef}>
+              <div
+                title={`Organization: ${cleanOrgName}${userOrganizations.length > 1 ? ' (Click to switch organization)' : ''}`}
+                style={{
+                  cursor: userOrganizations.length > 1 ? 'pointer' : 'default',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '4px 6px',
+                  background: 'transparent',
+                  border: 'none',
+                }}
+                onClick={() => {
+                  if (userOrganizations.length > 1) {
+                    setOrgDropdownOpen(!orgDropdownOpen);
+                    setUserDropdownOpen(false);
+                  }
+                }}
+              >
+                {/* Organization Name in BOLD with NO box or semi-transparent border */}
+                <span
+                  style={{
+                    fontSize: '0.95rem',
+                    fontWeight: 800,
+                    color: '#ffffff',
+                    letterSpacing: '0.02em',
+                    maxWidth: '220px',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  {cleanOrgName}
+                </span>
+
+                {userOrganizations.length > 1 && (
+                  <ChevronDown size={14} color="#94a3b8" />
+                )}
+              </div>
+
+              {/* Multi-Organization Switcher Dropdown */}
+              {orgDropdownOpen && userOrganizations.length > 1 && (
+                <div
+                  className="top-user-dropdown-menu"
+                  style={{ minWidth: '220px', left: 0, right: 'auto' }}
+                >
+                  <div className="dropdown-profile-header">
+                    <div style={{ fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
+                      Switch Organization
+                    </div>
+                  </div>
+                  {userOrganizations.map((o) => {
+                    const isSelected = o.orgId === currentOrg.orgId;
+                    const isOrgSelectedOwner = o.role === 'owner' || (!o.role && isOwner);
+                    return (
+                      <button
+                        key={o.orgId}
+                        type="button"
+                        className="dropdown-menu-item"
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          fontWeight: isSelected ? 600 : 400,
+                          backgroundColor: isSelected ? 'var(--bg-muted)' : 'transparent',
+                        }}
+                        onClick={() => {
+                          setOrgDropdownOpen(false);
+                          if (onSwitchOrg) onSwitchOrg(o);
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          <Building2 size={14} color="var(--color-primary)" />
+                          <div style={{ textAlign: 'left' }}>
+                            <div>{o.orgName}</div>
+                            <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                              {isOrgSelectedOwner ? 'Owner' : `Member (${o.role || 'Member'})`}
+                            </div>
+                          </div>
+                        </div>
+                        {isSelected && <Check size={14} color="var(--color-primary)" />}
+                      </button>
+                    );
+                  })}
+                  {onOpenOrgSelection && (
+                    <div style={{ borderTop: '1px solid var(--border-light)', padding: '4px' }}>
+                      <button
+                        type="button"
+                        className="dropdown-menu-item"
+                        style={{ fontSize: '0.8rem', color: 'var(--color-primary)', fontWeight: 600, width: '100%' }}
+                        onClick={() => {
+                          setOrgDropdownOpen(false);
+                          onOpenOrgSelection();
+                        }}
+                      >
+                        <Building2 size={13} style={{ marginRight: '6px' }} /> View All Workspaces...
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
-              <div className="top-org-info">
-                <span className="top-org-label">ORGANIZATION</span>
-                <span className="top-org-name">{currentOrg.orgName}</span>
-              </div>
             </div>
           ) : (
             <div className="top-guest-badge">
@@ -88,53 +256,111 @@ export default function Navbar({
             </div>
           )}
 
-          {/* 2. User Profile (or Sign In / Register) */}
+          {/* 2. User Profile: Circular Avatar with Two Initial Letters (Increased by 30%, no outer box/border) */}
           {currentUser ? (
-            <div style={{ position: 'relative' }}>
+            <div style={{ position: 'relative' }} ref={userMenuRef}>
               <button
                 type="button"
-                className="top-user-profile-btn"
-                onClick={() => setUserDropdownOpen(!userDropdownOpen)}
+                onClick={() => {
+                  setUserDropdownOpen(!userDropdownOpen);
+                  setOrgDropdownOpen(false);
+                }}
                 aria-expanded={userDropdownOpen}
+                title={displayName}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                  background: 'transparent',
+                  border: 'none',
+                  padding: '2px',
+                  borderRadius: '50%',
+                  cursor: 'pointer',
+                  color: '#ffffff',
+                  outline: 'none',
+                  transition: 'transform 0.15s ease',
+                }}
               >
-                <div className="top-user-avatar">
-                  {currentUser.logo || currentOrg?.logo ? (
-                    <img
-                      src={currentUser.logo || currentOrg?.logo}
-                      alt="Avatar"
-                      className="top-user-avatar-img"
-                    />
-                  ) : (
-                    <User size={15} />
-                  )}
-                </div>
-                <div className="top-user-text">
-                  <span className="top-user-name">
-                    {currentUser.contactName || currentUser.username || currentUser.userId || 'Account'}
-                  </span>
-                  <span className="top-user-role">
-                    {currentUser.role || 'Admin'}
-                  </span>
+                <div
+                  style={{
+                    width: '42px',
+                    height: '42px',
+                    borderRadius: '50%',
+                    background: 'linear-gradient(135deg, #4f46e5 0%, #3730a3 100%)',
+                    color: '#ffffff',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    fontWeight: 800,
+                    fontSize: '1rem',
+                    letterSpacing: '0.04em',
+                    boxShadow: '0 2px 6px rgba(0, 0, 0, 0.25)',
+                    flexShrink: 0,
+                  }}
+                >
+                  {initials}
                 </div>
                 <ChevronDown size={14} color="#94a3b8" />
               </button>
 
               {/* Profile Dropdown Menu */}
               {userDropdownOpen && (
-                <div className="top-user-dropdown-menu">
+                <div
+                  className="top-user-dropdown-menu"
+                  style={{ minWidth: '240px', right: 0 }}
+                >
                   <div className="dropdown-profile-header">
-                    <div style={{ fontWeight: 700, fontSize: '0.875rem', color: 'var(--text-main)' }}>
-                      {currentUser.contactName || currentUser.username || currentOrg?.orgName}
-                    </div>
-                    <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '2px' }}>
-                      {currentUser.userId}
-                    </div>
-                    {currentOrg && (
-                      <div className="dropdown-org-tag">
-                        <Building2 size={12} />
-                        <span>{currentOrg.orgName}</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '8px' }}>
+                      <div
+                        style={{
+                          width: '40px',
+                          height: '40px',
+                          borderRadius: '50%',
+                          background: 'linear-gradient(135deg, #4f46e5 0%, #3730a3 100%)',
+                          color: '#ffffff',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          fontWeight: 800,
+                          fontSize: '0.95rem',
+                          flexShrink: 0,
+                          boxShadow: '0 2px 5px rgba(79, 70, 229, 0.3)',
+                        }}
+                      >
+                        {initials}
                       </div>
-                    )}
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div
+                          style={{
+                            fontWeight: 700,
+                            fontSize: '0.925rem',
+                            color: 'var(--text-main)',
+                            whiteSpace: 'nowrap',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                          }}
+                        >
+                          {displayName}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div style={{ fontSize: '0.775rem', color: 'var(--text-secondary)', display: 'flex', flexDirection: 'column', gap: '3px', borderTop: '1px solid var(--border-light)', paddingTop: '8px', marginTop: '6px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                        <Building2 size={12} color="var(--color-primary)" />
+                        <span style={{ fontWeight: 600 }}>{cleanOrgName}</span>
+                      </div>
+                      {currentUser.employeeId && (
+                        <div style={{ fontFamily: 'monospace', color: 'var(--text-muted)' }}>
+                          Employee ID: {currentUser.employeeId}
+                        </div>
+                      )}
+                      {currentUser.email && (
+                        <div style={{ color: 'var(--text-muted)', fontSize: '0.725rem' }}>
+                          {currentUser.email}
+                        </div>
+                      )}
+                    </div>
                   </div>
 
                   {onOpenChangePassword && (

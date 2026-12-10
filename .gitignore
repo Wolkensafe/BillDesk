@@ -9,12 +9,16 @@ build/
 
 # Environment and Secrets
 .env
+.env.*
 *.env
 *.env.local
 *.env.*.local
 service-account.json
 credentials.json
 *.pem
+*.key
+*.p12
+*.pfx
 
 # Logs
 npm-debug.log*
@@ -29,11 +33,12 @@ Thumbs.db
 .vscode/
 .idea/
 
-# SQLite Database & Backups
+# SQLite Database & Private Data
+data/
+server/data/
 *.db
 *.db-*
 *.bak
-server/data/backups/
-server/data/orgs/
 server/test/.tmp-test-dbs/
+supabase/.temp/
 

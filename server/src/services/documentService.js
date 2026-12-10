@@ -95,16 +95,18 @@ async function getDocumentById(docId) {
   // Calculate subtotal, discount amount, tax amount
   const subtotal = items.reduce((sum, item) => sum + item.line_total, 0);
   const discountAmount = subtotal * (doc.discount_pct / 100);
-  const taxableAmount = subtotal - discountAmount;
+  const total = subtotal - discountAmount;
   
   // Stored tax amount or calculated from stored tax components
   const storedTax = (doc.cgst || 0) + (doc.sgst || 0) + (doc.igst || 0);
-  const taxAmount = storedTax > 0 ? storedTax : Math.round(taxableAmount * (doc.tax_pct / 100) * 100) / 100;
+  const taxAmount = storedTax > 0 ? storedTax : Math.round(total * (doc.tax_pct / 100) * 100) / 100;
+  const taxableAmount = Math.max(0, Math.round((total - taxAmount) * 100) / 100);
 
   return {
     ...doc,
     subtotal: Math.round(subtotal * 100) / 100,
     discount_amount: Math.round(discountAmount * 100) / 100,
+    taxable_amount: taxableAmount,
     tax_amount: Math.round(taxAmount * 100) / 100,
     items,
   };
@@ -196,13 +198,15 @@ async function createDocument(data) {
       throw new Error(`Quantity for product '${item.product_name || item.product_id}' must be greater than zero.`);
     }
 
+    // Selling price for the line (inclusive of GST)
     const lineTotal = Math.round(qty * unitPrice * 100) / 100;
     subtotal += lineTotal;
 
     const itemGstRate = typeof item.gst_rate === 'number' ? item.gst_rate : (parseFloat(item.gst_rate) || 0);
-    // Calculate tax per item using its own gst_rate
-    const itemTaxable = lineTotal * discountFactor;
-    const itemTax = itemTaxable * (itemGstRate / 100);
+    // Reverse GST calculation: tax is extracted from the selling price
+    // itemTax = lineTotal * discountFactor * (itemGstRate / 100)
+    const effectiveLineTotal = lineTotal * discountFactor;
+    const itemTax = effectiveLineTotal * (itemGstRate / 100);
     totalCalculatedTax += itemTax;
 
     preparedItems.push({
@@ -221,9 +225,9 @@ async function createDocument(data) {
 
   // 4. Calculate final totals & GST breakdown
   const discountAmount = Math.round(subtotal * (numDiscountPct / 100) * 100) / 100;
-  const taxableAmount = Math.round((subtotal - discountAmount) * 100) / 100;
+  const total = Math.round((subtotal - discountAmount) * 100) / 100; // Customer pays the selling price
   const roundedTaxAmount = Math.round(totalCalculatedTax * 100) / 100;
-  const total = Math.round((taxableAmount + roundedTaxAmount) * 100) / 100;
+  const taxableAmount = Math.round((total - roundedTaxAmount) * 100) / 100; // Base price = Selling price - GST tax
 
   // Determine GST Tax Type: compare settings.org_state with place_of_supply
   const isInterState = effectiveOrgState.toLowerCase() !== effectivePlaceOfSupply.toLowerCase();
@@ -320,7 +324,31 @@ async function updateDocumentStatus(docId, newStatus) {
   }
 
   const statusUpper = String(newStatus).toUpperCase().trim();
-  const balanceDue = statusUpper === 'PAID' ? 0 : existing.total;
+  const balanceDue = (statusUpper === 'PAID' || statusUpper === 'CANCELLED') ? 0 : existing.total;
+
+  // If cancelling an invoice that was not already cancelled, restore inventory stock
+  if (existing.doc_type === 'INVOICE' && statusUpper === 'CANCELLED' && existing.status !== 'CANCELLED') {
+    const allItems = await sheetService.readTab('document_items');
+    const items = allItems.filter((item) => String(item.doc_id).trim() === existing.doc_id);
+
+    for (const item of items) {
+      if (item.product_id) {
+        try {
+          const qty = parseFloat(item.qty) || 0;
+          if (qty > 0) {
+            await productService.adjustStock(
+              item.product_id,
+              qty, // positive qty restores the deducted stock
+              `Cancelled Invoice ${existing.doc_no}`,
+              existing.doc_id
+            );
+          }
+        } catch (err) {
+          console.warn(`Stock restock warning for product ${item.product_id}:`, err.message);
+        }
+      }
+    }
+  }
 
   const updatedDoc = {
     ...existing,

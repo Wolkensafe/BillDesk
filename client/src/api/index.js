@@ -2,7 +2,7 @@ const API_BASE = '/api';
 
 async function request(endpoint, options = {}) {
   const url = `${API_BASE}${endpoint}`;
-  const token = localStorage.getItem('billdesk_auth_token');
+  let token = localStorage.getItem('billdesk_auth_token');
   const orgId = localStorage.getItem('billdesk_org_id');
 
   const headers = {
@@ -20,6 +20,13 @@ async function request(endpoint, options = {}) {
   try {
     const response = await fetch(url, config);
     const data = await response.json();
+
+    if (response.status === 401 && (data.error?.includes('expired') || data.error?.includes('Invalid or expired authentication token'))) {
+      // Clear stale token so subsequent requests do not get repeatedly rejected
+      localStorage.removeItem('billdesk_auth_token');
+      // Dispatch custom event so app can react or prompt user to re-authenticate
+      window.dispatchEvent(new CustomEvent('billdesk:auth-expired', { detail: { error: data.error } }));
+    }
 
     if (!response.ok || data.success === false) {
       throw new Error(data.error || `Request failed with status ${response.status}`);
@@ -116,5 +123,46 @@ export const api = {
   convertEstimate: (id) =>
     request(`/documents/${encodeURIComponent(id)}/convert`, {
       method: 'POST',
+    }),
+
+  // RBAC & Multi-Organization
+  getMyPermissions: () => request('/auth/me/permissions'),
+  getMyOrganizations: () => request('/auth/my-organizations'),
+  getModuleRegistry: () => request('/auth/module-registry'),
+
+  // Roles & Permissions
+  getRoles: () => request('/team/roles'),
+  getRole: (id) => request(`/team/roles/${encodeURIComponent(id)}`),
+  createRole: (role) =>
+    request('/team/roles', {
+      method: 'POST',
+      body: JSON.stringify(role),
+    }),
+  updateRole: (id, updates) =>
+    request(`/team/roles/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(updates),
+    }),
+  deleteRole: (id) =>
+    request(`/team/roles/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
+  // Team Members
+  getTeamMembers: () => request('/team/members'),
+  getTeamMember: (id) => request(`/team/members/${encodeURIComponent(id)}`),
+  addTeamMember: (member) =>
+    request('/team/members', {
+      method: 'POST',
+      body: JSON.stringify(member),
+    }),
+  updateTeamMember: (id, updates) =>
+    request(`/team/members/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(updates),
+    }),
+  removeTeamMember: (id) =>
+    request(`/team/members/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
     }),
 };

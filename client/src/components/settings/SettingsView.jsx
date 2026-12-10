@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Save,
   Building,
@@ -6,14 +6,24 @@ import {
   CheckCircle2,
   AlertCircle,
   Database,
+  Upload,
+  Trash2,
+  Image as ImageIcon,
+  Users,
+  ShieldCheck,
+  Lock,
 } from 'lucide-react';
 import { api } from '../../api';
+import TeamManagementTab from './TeamManagementTab';
+import RolesPermissionsTab from './RolesPermissionsTab';
+import { INDIAN_STATES } from '../../utils/indianStates';
 
-export default function SettingsView({ onSettingsSaved }) {
+export default function SettingsView({ onSettingsSaved, canDo = () => true }) {
+  const [activeSubTab, setActiveSubTab] = useState('org'); // 'org' | 'team' | 'roles'
   const [settings, setSettings] = useState({
-    org_name: 'Your Company Name',
-    org_address: 'Street, City, State, PIN, Country',
-    org_gstin: 'your GSTIN',
+    org_name: '',
+    org_address: '',
+    org_gstin: '',
     org_state: 'Delhi',
     org_phone: '',
     org_email: '',
@@ -28,12 +38,50 @@ export default function SettingsView({ onSettingsSaved }) {
   const [successMsg, setSuccessMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
+  const fileInputRef = useRef(null);
+
+  function handleLogoFileChange(e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (!file.type.startsWith('image/')) {
+      setErrorMsg('Please select a valid image file (PNG, JPG, SVG, WebP).');
+      return;
+    }
+
+    if (file.size > 2 * 1024 * 1024) {
+      setErrorMsg('Image size exceeds 2MB limit. Please choose a smaller logo.');
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      const base64Data = event.target?.result;
+      if (base64Data) {
+        handleChange('logo_url', base64Data);
+        setErrorMsg('');
+      }
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function handleRemoveLogo() {
+    handleChange('logo_url', '');
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  }
+
   async function loadSettings() {
     setLoading(true);
     try {
       const res = await api.getSettings();
       if (res.data) {
-        setSettings((prev) => ({ ...prev, ...res.data }));
+        const sanitized = { ...res.data };
+        if (sanitized.org_name === 'Your Company Name') sanitized.org_name = '';
+        if (sanitized.org_address === 'Street, City, State, PIN, Country') sanitized.org_address = '';
+        if (sanitized.org_gstin === 'your GSTIN') sanitized.org_gstin = '';
+        setSettings((prev) => ({ ...prev, ...sanitized }));
       }
     } catch (err) {
       console.error('Failed to load settings:', err);
@@ -54,7 +102,7 @@ export default function SettingsView({ onSettingsSaved }) {
 
     try {
       const res = await api.updateSettings(settings);
-      setSuccessMsg('Settings saved successfully to Google Sheets!');
+      setSuccessMsg('Settings saved successfully!');
       if (onSettingsSaved) onSettingsSaved(res.data);
       setTimeout(() => setSuccessMsg(''), 4000);
     } catch (err) {
@@ -68,10 +116,14 @@ export default function SettingsView({ onSettingsSaved }) {
     setSettings((prev) => ({ ...prev, [field]: value }));
   }
 
+  const canManageOrg = canDo('settings', 'manage_organization');
+  const canManageTeam = canDo('settings', 'manage_team');
+  const canManageRoles = canDo('settings', 'manage_roles');
+
   if (loading) {
     return (
       <div style={{ padding: '4rem', textAlign: 'center', color: 'var(--text-muted)' }}>
-        Loading company settings from Google Sheets...
+        Loading company settings...
       </div>
     );
   }
@@ -79,42 +131,100 @@ export default function SettingsView({ onSettingsSaved }) {
   return (
     <div style={{ maxWidth: '900px', margin: '0 auto' }}>
       {/* Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.5rem', flexWrap: 'wrap', gap: '1rem' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', flexWrap: 'wrap', gap: '1rem' }}>
         <div>
-          <h1 style={{ fontSize: '1.65rem', fontWeight: 800 }}>Company & Invoicing Settings</h1>
+          <h1 style={{ fontSize: '1.65rem', fontWeight: 800 }}>Settings & Access Control</h1>
           <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', marginTop: '2px' }}>
-            Stored in the <code>settings</code> tab. These details appear on all invoices, estimates, and delivery memos.
+            Manage organization identity, invoicing parameters, team members, and role permissions.
           </p>
         </div>
 
-        <button
-          type="button"
-          className="btn btn-primary"
-          onClick={handleSubmit}
-          disabled={saving}
-          style={{ backgroundColor: settings.brand_color || '#0B2F93' }}
-        >
-          <Save size={16} /> {saving ? 'Saving...' : 'Save Settings'}
-        </button>
+        {activeSubTab === 'org' && canManageOrg && (
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={handleSubmit}
+            disabled={saving}
+            style={{ backgroundColor: settings.brand_color || '#0B2F93' }}
+          >
+            <Save size={16} /> {saving ? 'Saving...' : 'Save Settings'}
+          </button>
+        )}
       </div>
 
-      {successMsg && (
-        <div className="banner" style={{ background: '#ecfdf5', borderColor: '#a7f3d0', color: '#065f46', marginBottom: '1.5rem' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <CheckCircle2 size={18} />
-            <span>{successMsg}</span>
-          </div>
-        </div>
+      {/* Settings Sub-Navigation Tabs */}
+      <div style={{ display: 'flex', gap: '8px', marginBottom: '1.5rem', flexWrap: 'wrap' }}>
+        <button
+          type="button"
+          className={`btn btn-sm ${activeSubTab === 'org' ? 'btn-primary' : 'btn-secondary'}`}
+          onClick={() => setActiveSubTab('org')}
+          style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+        >
+          <Building size={14} /> Organization Identity
+        </button>
+
+        {canManageTeam && (
+          <button
+            type="button"
+            className={`btn btn-sm ${activeSubTab === 'team' ? 'btn-primary' : 'btn-secondary'}`}
+            onClick={() => setActiveSubTab('team')}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+          >
+            <Users size={14} /> Team Members
+          </button>
+        )}
+
+        {canManageRoles && (
+          <button
+            type="button"
+            className={`btn btn-sm ${activeSubTab === 'roles' ? 'btn-primary' : 'btn-secondary'}`}
+            onClick={() => setActiveSubTab('roles')}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+          >
+            <ShieldCheck size={14} /> Roles & Permissions
+          </button>
+        )}
+      </div>
+
+      {/* Tab Content: Team Members */}
+      {activeSubTab === 'team' && canManageTeam && (
+        <TeamManagementTab brandColor={settings.brand_color} />
       )}
 
-      {errorMsg && (
-        <div className="banner banner-warning" style={{ marginBottom: '1.5rem' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <AlertCircle size={18} />
-            <span>{errorMsg}</span>
-          </div>
-        </div>
+      {/* Tab Content: Roles & Permissions */}
+      {activeSubTab === 'roles' && canManageRoles && (
+        <RolesPermissionsTab brandColor={settings.brand_color} />
       )}
+
+      {/* Tab Content: Organization Identity & Defaults */}
+      {activeSubTab === 'org' && (
+        <>
+          {!canManageOrg && (
+            <div className="banner" style={{ background: '#f8fafc', borderColor: '#e2e8f0', color: '#64748b', marginBottom: '1.25rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <Lock size={16} />
+                <span>You have read-only access to organization settings. Contact an owner or admin to modify.</span>
+              </div>
+            </div>
+          )}
+
+          {successMsg && (
+            <div className="banner" style={{ background: '#ecfdf5', borderColor: '#a7f3d0', color: '#065f46', marginBottom: '1.5rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <CheckCircle2 size={18} />
+                <span>{successMsg}</span>
+              </div>
+            </div>
+          )}
+
+          {errorMsg && (
+            <div className="banner banner-warning" style={{ marginBottom: '1.5rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <AlertCircle size={18} />
+                <span>{errorMsg}</span>
+              </div>
+            </div>
+          )}
 
       <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
         {/* Card 1: Organization & Identity */}
@@ -130,6 +240,7 @@ export default function SettingsView({ onSettingsSaved }) {
                 type="text"
                 name="org_name"
                 className="form-input"
+                placeholder="Your Company Name"
                 required
                 value={settings.org_name}
                 onChange={(e) => handleChange('org_name', e.target.value)}
@@ -152,14 +263,19 @@ export default function SettingsView({ onSettingsSaved }) {
           <div className="form-grid-2">
             <div className="form-group">
               <label className="form-label">State of Registration (org_state)</label>
-              <input
-                type="text"
+              <select
                 name="org_state"
                 className="form-input"
-                placeholder="e.g. Delhi, Maharashtra"
-                value={settings.org_state}
+                value={settings.org_state || 'Delhi'}
                 onChange={(e) => handleChange('org_state', e.target.value)}
-              />
+                style={{ cursor: 'pointer' }}
+              >
+                {INDIAN_STATES.map((st) => (
+                  <option key={st} value={st}>
+                    {st}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div className="form-group">
@@ -202,7 +318,7 @@ export default function SettingsView({ onSettingsSaved }) {
                 type="text"
                 name="org_phone"
                 className="form-input"
-                placeholder="+91 98765 43210"
+                placeholder="+91 9876543210"
                 value={settings.org_phone}
                 onChange={(e) => handleChange('org_phone', e.target.value)}
               />
@@ -222,19 +338,136 @@ export default function SettingsView({ onSettingsSaved }) {
           </div>
 
           <div className="form-group" style={{ marginBottom: 0 }}>
-            <label className="form-label">Logo Image URL (logo_url)</label>
+            <label className="form-label" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span>Company Logo</span>
+              <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', fontWeight: 'normal' }}>
+                PNG, JPG, SVG, WebP up to 2MB
+              </span>
+            </label>
+
+            {/* Hidden file input */}
             <input
-              type="text"
-              name="logo_url"
-              className="form-input"
-              placeholder="https://yourwebsite.com/logo.png"
-              value={settings.logo_url}
-              onChange={(e) => handleChange('logo_url', e.target.value)}
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              style={{ display: 'none' }}
+              onChange={handleLogoFileChange}
             />
-            {settings.logo_url && settings.logo_url.startsWith('http') && (
-              <div style={{ marginTop: '0.75rem', padding: '0.5rem', background: '#f8fafc', borderRadius: 'var(--radius-sm)', display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
-                <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Preview:</span>
-                <img src={settings.logo_url} alt="Logo" style={{ maxHeight: '35px', maxWidth: '120px', objectFit: 'contain' }} />
+
+            {settings.logo_url && (settings.logo_url.startsWith('data:') || settings.logo_url.startsWith('http')) ? (
+              /* Logo Preview with Change/Remove Actions */
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '1rem',
+                  padding: '0.85rem 1.15rem',
+                  border: '1.5px solid var(--border-light)',
+                  borderRadius: 'var(--radius-md)',
+                  background: '#f8fafc',
+                  flexWrap: 'wrap',
+                }}
+              >
+                <div
+                  style={{
+                    width: '80px',
+                    height: '50px',
+                    background: '#ffffff',
+                    border: '1px solid #e2e8f0',
+                    borderRadius: '6px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    padding: '4px',
+                  }}
+                >
+                  <img
+                    src={settings.logo_url}
+                    alt="Company Logo Preview"
+                    style={{ maxHeight: '100%', maxWidth: '100%', objectFit: 'contain' }}
+                  />
+                </div>
+
+                <div style={{ flex: 1, minWidth: '160px' }}>
+                  <div style={{ fontSize: '0.85rem', fontWeight: 600, color: '#0f172a' }}>
+                    Active Logo Image
+                  </div>
+                  <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '2px' }}>
+                    This logo appears at the top band of all your invoices and PDFs.
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => fileInputRef.current?.click()}
+                    style={{ fontSize: '0.8rem', padding: '0.45rem 0.85rem', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                  >
+                    <Upload size={14} /> Change Logo
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-danger btn-sm"
+                    onClick={handleRemoveLogo}
+                    style={{
+                      fontSize: '0.8rem',
+                      padding: '0.45rem 0.85rem',
+                      color: '#ffffff',
+                      background: '#ef4444',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                    }}
+                    title="Remove logo"
+                  >
+                    <Trash2 size={14} /> Remove
+                  </button>
+                </div>
+              </div>
+            ) : (
+              /* Drag & Drop / Click to Upload Box */
+              <div
+                onClick={() => fileInputRef.current?.click()}
+                style={{
+                  border: '2px dashed var(--border-light)',
+                  borderRadius: 'var(--radius-md)',
+                  padding: '1.5rem',
+                  textAlign: 'center',
+                  background: '#fafbfc',
+                  cursor: 'pointer',
+                  transition: 'all 0.15s ease',
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.borderColor = 'var(--color-primary)';
+                  e.currentTarget.style.background = '#f0f4ff';
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.borderColor = 'var(--border-light)';
+                  e.currentTarget.style.background = '#fafbfc';
+                }}
+              >
+                <div
+                  style={{
+                    width: '42px',
+                    height: '42px',
+                    borderRadius: '50%',
+                    background: '#e0e7ff',
+                    color: 'var(--color-primary)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    margin: '0 auto 8px',
+                  }}
+                >
+                  <Upload size={20} />
+                </div>
+                <div style={{ fontSize: '0.9rem', fontWeight: 600, color: '#0f172a' }}>
+                  Click to upload company logo
+                </div>
+                <div style={{ fontSize: '0.78rem', color: '#64748b', marginTop: '3px' }}>
+                  Recommended: Transparent PNG or SVG (max 2MB)
+                </div>
               </div>
             )}
           </div>
@@ -263,39 +496,28 @@ export default function SettingsView({ onSettingsSaved }) {
               type="text"
               name="notes"
               className="form-input"
+              disabled={!canManageOrg}
               value={settings.notes}
               onChange={(e) => handleChange('notes', e.target.value)}
             />
           </div>
         </div>
 
-        {/* Card 3: Google Sheets Schema Reference */}
-        <div className="card" style={{ background: '#f8fafc' }}>
-          <h2 className="card-title" style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '1rem', marginBottom: '0.75rem' }}>
-            <Database size={16} color="var(--color-secondary)" /> Google Sheets Tab & Column Reference
-          </h2>
-          <div style={{ fontSize: '0.825rem', color: 'var(--text-secondary)', lineHeight: 1.6 }}>
-            <div>• <strong>settings</strong>: <code>key</code>, <code>value</code></div>
-            <div>• <strong>products</strong>: <code>product_id</code>, <code>name</code>, <code>unit</code>, <code>price</code>, <code>stock_qty</code>, <code>min_stock</code>, <strong><code>description</code></strong>, <strong><code>hsn_code</code></strong>, <strong><code>gst_rate</code></strong></div>
-            <div>• <strong>customers</strong>: <code>customer_id</code>, <code>name</code>, <code>phone</code>, <code>email</code>, <code>address</code>, <strong><code>gstin</code></strong>, <strong><code>billing_address</code></strong>, <strong><code>shipping_address</code></strong>, <strong><code>state</code></strong></div>
-            <div>• <strong>documents</strong>: <code>doc_id</code>, <code>doc_no</code>, <code>doc_type</code>, <code>customer_name</code>, <code>doc_date</code>, <code>tax_pct</code>, <code>discount_pct</code>, <code>status</code>, <code>total</code>, <strong><code>customer_id</code></strong>, <strong><code>customer_gstin</code></strong>, <strong><code>billing_address</code></strong>, <strong><code>shipping_address</code></strong>, <strong><code>place_of_supply</code></strong>, <strong><code>terms</code></strong>, <strong><code>due_date</code></strong>, <strong><code>tax_type</code></strong>, <strong><code>cgst</code></strong>, <strong><code>sgst</code></strong>, <strong><code>igst</code></strong>, <strong><code>balance_due</code></strong></div>
-            <div>• <strong>document_items</strong>: <code>id</code>, <code>doc_id</code>, <code>product_id</code>, <code>product_name</code>, <code>qty</code>, <code>unit_price</code>, <code>line_total</code>, <strong><code>description</code></strong>, <strong><code>hsn_code</code></strong>, <strong><code>gst_rate</code></strong></div>
-            <div>• <strong>stock_movements</strong>: <code>id</code>, <code>product_id</code>, <code>doc_id</code>, <code>qty_change</code>, <code>reason</code>, <code>created_at</code></div>
-            <div>• <strong>sequences</strong>: <code>doc_type</code>, <code>next_no</code></div>
+        {canManageOrg && (
+          <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '1rem' }}>
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={saving}
+              style={{ backgroundColor: settings.brand_color || '#0B2F93', padding: '0.75rem 2rem' }}
+            >
+              <Save size={16} /> {saving ? 'Saving...' : 'Save Settings'}
+            </button>
           </div>
-        </div>
-
-        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '0.5rem' }}>
-          <button
-            type="submit"
-            className="btn btn-primary"
-            disabled={saving}
-            style={{ backgroundColor: settings.brand_color || '#0B2F93', padding: '0.75rem 2rem' }}
-          >
-            <Save size={16} /> {saving ? 'Saving...' : 'Save Settings'}
-          </button>
-        </div>
+        )}
       </form>
-    </div>
-  );
+    </>
+  )}
+</div>
+);
 }

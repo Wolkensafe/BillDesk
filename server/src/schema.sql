@@ -3,12 +3,15 @@
 -- Run via: node server/src/migrate.js
 
 CREATE TABLE IF NOT EXISTS settings (
-  key   TEXT PRIMARY KEY,
-  value TEXT NOT NULL DEFAULT ''
+  org_id TEXT NOT NULL DEFAULT 'default',
+  key    TEXT NOT NULL,
+  value  TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (org_id, key)
 );
 
 CREATE TABLE IF NOT EXISTS products (
-  product_id  TEXT PRIMARY KEY,
+  org_id      TEXT NOT NULL DEFAULT 'default',
+  product_id  TEXT NOT NULL,
   name        TEXT NOT NULL,
   unit        TEXT NOT NULL DEFAULT 'pcs',
   price       REAL NOT NULL DEFAULT 0,
@@ -16,11 +19,13 @@ CREATE TABLE IF NOT EXISTS products (
   min_stock   REAL NOT NULL DEFAULT 0,
   description TEXT DEFAULT '',
   hsn_code    TEXT DEFAULT '',
-  gst_rate    REAL NOT NULL DEFAULT 0
+  gst_rate    REAL NOT NULL DEFAULT 0,
+  PRIMARY KEY (org_id, product_id)
 );
 
 CREATE TABLE IF NOT EXISTS customers (
-  customer_id      TEXT PRIMARY KEY,
+  org_id           TEXT NOT NULL DEFAULT 'default',
+  customer_id      TEXT NOT NULL,
   name             TEXT NOT NULL,
   phone            TEXT DEFAULT '',
   email            TEXT DEFAULT '',
@@ -28,12 +33,14 @@ CREATE TABLE IF NOT EXISTS customers (
   gstin            TEXT DEFAULT '',
   billing_address  TEXT DEFAULT '',
   shipping_address TEXT DEFAULT '',
-  state            TEXT DEFAULT ''
+  state            TEXT DEFAULT '',
+  PRIMARY KEY (org_id, customer_id)
 );
 
 CREATE TABLE IF NOT EXISTS documents (
+  org_id           TEXT NOT NULL DEFAULT 'default',
   doc_id           TEXT PRIMARY KEY,
-  doc_no           TEXT NOT NULL UNIQUE,
+  doc_no           TEXT NOT NULL,
   doc_type         TEXT NOT NULL CHECK(doc_type IN ('INVOICE','ESTIMATE','MEMO')),
   customer_name    TEXT NOT NULL,
   doc_date         TEXT NOT NULL,
@@ -52,10 +59,12 @@ CREATE TABLE IF NOT EXISTS documents (
   cgst             REAL DEFAULT 0,
   sgst             REAL DEFAULT 0,
   igst             REAL DEFAULT 0,
-  balance_due      REAL DEFAULT 0
+  balance_due      REAL DEFAULT 0,
+  UNIQUE (org_id, doc_no)
 );
 
 CREATE TABLE IF NOT EXISTS document_items (
+  org_id       TEXT NOT NULL DEFAULT 'default',
   id           TEXT PRIMARY KEY,
   doc_id       TEXT NOT NULL REFERENCES documents(doc_id) ON DELETE CASCADE,
   product_id   TEXT DEFAULT '',
@@ -69,6 +78,7 @@ CREATE TABLE IF NOT EXISTS document_items (
 );
 
 CREATE TABLE IF NOT EXISTS stock_movements (
+  org_id     TEXT NOT NULL DEFAULT 'default',
   id         TEXT PRIMARY KEY,
   product_id TEXT NOT NULL,
   doc_id     TEXT DEFAULT '',
@@ -78,8 +88,10 @@ CREATE TABLE IF NOT EXISTS stock_movements (
 );
 
 CREATE TABLE IF NOT EXISTS sequences (
-  doc_type TEXT PRIMARY KEY,
-  next_no  INTEGER NOT NULL DEFAULT 1
+  org_id   TEXT NOT NULL DEFAULT 'default',
+  doc_type TEXT NOT NULL,
+  next_no  INTEGER NOT NULL DEFAULT 1,
+  PRIMARY KEY (org_id, doc_type)
 );
 
 CREATE TABLE IF NOT EXISTS organizations (
@@ -106,3 +118,38 @@ CREATE TABLE IF NOT EXISTS organizations (
   current_session_token TEXT DEFAULT '',
   password_changed_at   TEXT DEFAULT ''
 );
+
+CREATE TABLE IF NOT EXISTS roles (
+  role_id     TEXT PRIMARY KEY,
+  org_id      TEXT NOT NULL,
+  name        TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  is_system   INTEGER NOT NULL DEFAULT 0,
+  created_at  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS role_permissions (
+  id          TEXT PRIMARY KEY,
+  role_id     TEXT NOT NULL,
+  module_key  TEXT NOT NULL,
+  action_key  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS org_members (
+  member_id            TEXT PRIMARY KEY,
+  org_id               TEXT NOT NULL,
+  role_id              TEXT NOT NULL,
+  employee_id          TEXT NOT NULL DEFAULT '',
+  name                 TEXT NOT NULL,
+  email                TEXT NOT NULL DEFAULT '',
+  phone                TEXT NOT NULL DEFAULT '',
+  password_hash        TEXT NOT NULL,
+  status               TEXT NOT NULL DEFAULT 'ACTIVE',
+  must_change_password INTEGER NOT NULL DEFAULT 1,
+  created_at           TEXT NOT NULL,
+  last_login_at        TEXT,
+  session_token        TEXT DEFAULT ''
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_org_members_employee_id ON org_members(org_id, employee_id) WHERE employee_id != '';
+CREATE INDEX IF NOT EXISTS idx_org_members_session_token ON org_members(session_token) WHERE session_token != '';

@@ -4,6 +4,7 @@ import Modal from '../common/Modal';
 import Autocomplete from '../common/Autocomplete';
 import { api } from '../../api';
 import { formatCurrency } from '../../utils/formatters';
+import { INDIAN_STATES } from '../../utils/indianStates';
 
 function getTodayString() {
   return new Date().toISOString().split('T')[0];
@@ -22,7 +23,20 @@ export default function DocumentCreateModal({
   const [billingAddress, setBillingAddress] = useState('');
   const [shippingAddress, setShippingAddress] = useState('');
   const [sameAsBilling, setSameAsBilling] = useState(true);
-  const [placeOfSupply, setPlaceOfSupply] = useState('Delhi');
+  const defaultOrgState = (() => {
+    try {
+      const savedState = localStorage.getItem('billdesk_org_state');
+      if (savedState) return savedState;
+      const orgRaw = localStorage.getItem('billdesk_org');
+      if (orgRaw) {
+        const parsed = JSON.parse(orgRaw);
+        if (parsed?.orgState) return parsed.orgState;
+      }
+    } catch (_e) {}
+    return 'Delhi';
+  })();
+
+  const [placeOfSupply, setPlaceOfSupply] = useState(defaultOrgState);
 
   const [docDate, setDocDate] = useState(getTodayString);
   const [termsOption, setTermsOption] = useState('Due on Receipt');
@@ -64,14 +78,14 @@ export default function DocumentCreateModal({
       setCustomers(custRes.data || []);
       const sets = setRes.data || {};
       setSettings(sets);
-      setPlaceOfSupply((prev) => prev || sets.org_state || 'Delhi');
+      setPlaceOfSupply((prev) => prev || sets.org_state || defaultOrgState);
       if (sets.terms) {
         setCustomTerms(sets.terms);
       }
     } catch (err) {
       console.error('Failed to load initial data:', err);
     }
-  }, []);
+  }, [defaultOrgState]);
 
   useEffect(() => {
     if (isOpen) {
@@ -82,7 +96,7 @@ export default function DocumentCreateModal({
       setBillingAddress('');
       setShippingAddress('');
       setSameAsBilling(true);
-      setPlaceOfSupply(settings?.org_state || 'Delhi');
+      setPlaceOfSupply(settings?.org_state || defaultOrgState);
       setTermsOption('Due on Receipt');
       setCustomTerms('');
       setDiscountPct(0);
@@ -229,10 +243,12 @@ export default function DocumentCreateModal({
   const subtotal = items.reduce((sum, item) => sum + (parseFloat(item.line_total) || 0), 0);
   const numDiscountPct = parseFloat(discountPct) || 0;
   const discountAmount = Math.round(subtotal * (numDiscountPct / 100) * 100) / 100;
-  const taxableAmount = Math.max(0, subtotal - discountAmount);
+  const grandTotal = Math.max(0, Math.round((subtotal - discountAmount) * 100) / 100);
   const discountFactor = Math.max(0, 1 - numDiscountPct / 100);
 
-  // Calculate tax per item using its own gst_rate
+  // Reverse GST calculation: Selling price includes GST.
+  // Tax = Selling Price * (GST / 100)
+  // Base Price = Selling Price - Tax
   let totalCalculatedTax = 0;
   items.forEach((item) => {
     const itemTotal = parseFloat(item.line_total) || 0;
@@ -242,7 +258,7 @@ export default function DocumentCreateModal({
   });
 
   const roundedTaxAmount = Math.round(totalCalculatedTax * 100) / 100;
-  const grandTotal = Math.round((taxableAmount + roundedTaxAmount) * 100) / 100;
+  const basePriceSubtotal = Math.max(0, Math.round((grandTotal - roundedTaxAmount) * 100) / 100);
 
   const cgstAmount = isInterState ? 0 : Math.round((roundedTaxAmount / 2) * 100) / 100;
   const sgstAmount = isInterState ? 0 : Math.round((roundedTaxAmount - cgstAmount) * 100) / 100;
@@ -308,7 +324,7 @@ export default function DocumentCreateModal({
       isOpen={isOpen}
       onClose={onClose}
       title={`Create New ${docType === 'INVOICE' ? 'Invoice' : docType === 'ESTIMATE' ? 'Estimate' : 'Memo'}`}
-      size="large"
+      size="extra-large"
       footer={
         <>
           <button type="button" className="btn btn-secondary" onClick={onClose} disabled={loading}>
@@ -369,15 +385,20 @@ export default function DocumentCreateModal({
 
             <div className="form-group">
               <label className="form-label">Place of Supply (State) *</label>
-              <input
-                type="text"
+              <select
                 name="place_of_supply"
                 className="form-input"
-                placeholder="e.g. Delhi, Maharashtra"
                 required
                 value={placeOfSupply}
                 onChange={(e) => setPlaceOfSupply(e.target.value)}
-              />
+                style={{ cursor: 'pointer' }}
+              >
+                {INDIAN_STATES.map((st) => (
+                  <option key={st} value={st}>
+                    {st}
+                  </option>
+                ))}
+              </select>
               <div style={{ fontSize: '0.72rem', color: isInterState ? '#b45309' : '#047857', marginTop: '3px', fontWeight: 600 }}>
                 {isInterState ? '• Inter-State (IGST Applies)' : '• Intra-State (CGST + SGST Applies)'}
               </div>
@@ -501,94 +522,166 @@ export default function DocumentCreateModal({
           </div>
 
           <div className="table-container" style={{ border: '1px solid var(--border-light)' }}>
-            <table>
+            <table className="invoice-items-table">
+              <colgroup>
+                <col style={{ width: isInterState ? '25%' : '21%' }} />
+                <col style={{ width: '9%' }} />
+                <col style={{ width: '7%' }} />
+                <col style={{ width: '10%' }} />
+                <col style={{ width: '7%' }} />
+                <col style={{ width: '12%' }} />
+                {isInterState ? (
+                  <col style={{ width: '13%' }} />
+                ) : (
+                  <>
+                    <col style={{ width: '10%' }} />
+                    <col style={{ width: '10%' }} />
+                  </>
+                )}
+                <col style={{ width: '13%' }} />
+                <col style={{ width: '4%' }} />
+              </colgroup>
               <thead>
                 <tr>
-                  <th style={{ width: '38%' }}>Item & Description</th>
-                  <th style={{ width: '14%' }}>HSN</th>
-                  <th style={{ width: '12%' }}>Qty</th>
-                  <th style={{ width: '14%' }}>Rate (₹)</th>
-                  <th style={{ width: '8%', textAlign: 'center' }}>GST</th>
-                  <th style={{ width: '14%', textAlign: 'right' }}>Amount (₹)</th>
-                  <th style={{ width: '5%' }}></th>
+                  <th>Item & Description</th>
+                  <th style={{ textAlign: 'center' }}>HSN</th>
+                  <th style={{ textAlign: 'center' }}>Qty</th>
+                  <th style={{ textAlign: 'right' }}>Price (₹)</th>
+                  <th style={{ textAlign: 'center' }}>GST</th>
+                  <th style={{ textAlign: 'right' }}>Base (₹)</th>
+                  {isInterState ? (
+                    <th style={{ textAlign: 'right' }}>IGST (₹)</th>
+                  ) : (
+                    <>
+                      <th style={{ textAlign: 'right' }}>CGST (₹)</th>
+                      <th style={{ textAlign: 'right' }}>SGST (₹)</th>
+                    </>
+                  )}
+                  <th style={{ textAlign: 'right' }}>Total (₹)</th>
+                  <th></th>
                 </tr>
               </thead>
               <tbody>
-                {items.map((item, idx) => (
-                  <tr key={idx}>
-                    <td>
-                      <Autocomplete
-                        items={products}
-                        value={item.product_name}
-                        onChange={(val) => handleItemChange(idx, 'product_name', val)}
-                        onSelect={(prod) => handleProductSelect(idx, prod)}
-                        placeholder="Pick product from inventory..."
-                        displayKey="name"
-                        secondaryKey="product_id"
-                      />
-                      {item.description && (
-                        <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '3px', fontStyle: 'italic' }}>
-                          {item.description}
+                {items.map((item, idx) => {
+                  const lineTotal = parseFloat(item.line_total) || 0;
+                  const itemGst = parseFloat(item.gst_rate) || 0;
+                  const itemTax = lineTotal * (itemGst / 100);
+                  const itemBase = Math.round((lineTotal - itemTax) * 100) / 100;
+                  const halfRate = (itemGst / 2).toFixed(itemGst % 2 === 0 ? 0 : 1);
+                  const itemCgst = isInterState ? 0 : Math.round((itemTax / 2) * 100) / 100;
+                  const itemSgst = isInterState ? 0 : Math.round((itemTax - itemCgst) * 100) / 100;
+                  const itemIgst = isInterState ? Math.round(itemTax * 100) / 100 : 0;
+
+                  return (
+                    <tr key={idx}>
+                      <td>
+                        <Autocomplete
+                          items={products}
+                          value={item.product_name}
+                          onChange={(val) => handleItemChange(idx, 'product_name', val)}
+                          onSelect={(prod) => handleProductSelect(idx, prod)}
+                          placeholder="Pick product from inventory..."
+                          displayKey="name"
+                          secondaryKey="product_id"
+                        />
+                        {item.description && (
+                          <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '4px', fontStyle: 'italic', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {item.description}
+                          </div>
+                        )}
+                        {docType === 'INVOICE' && item.product_id && (
+                          <div style={{ fontSize: '0.7rem', marginTop: '3px', color: item.qty > item.stock_qty ? 'var(--color-danger)' : 'var(--text-muted)' }}>
+                            Stock: <strong>{item.stock_qty}</strong> {item.unit || 'units'}
+                            {item.qty > item.stock_qty && ' (Exceeds available stock)'}
+                          </div>
+                        )}
+                      </td>
+                      <td>
+                        <input
+                          type="text"
+                          className="invoice-item-field hsn-field"
+                          placeholder="—"
+                          readOnly
+                          value={item.hsn_code}
+                          title={item.hsn_code ? `HSN Code: ${item.hsn_code}` : 'No HSN code'}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          type="number"
+                          min="1"
+                          step="any"
+                          required
+                          className="invoice-item-field qty-field no-spinner"
+                          value={item.qty}
+                          onChange={(e) => handleItemChange(idx, 'qty', e.target.value)}
+                          placeholder="1"
+                        />
+                      </td>
+                      <td>
+                        <input
+                          type="number"
+                          min="0"
+                          step="0.01"
+                          required
+                          className="invoice-item-field rate-field no-spinner"
+                          value={item.unit_price}
+                          onChange={(e) => handleItemChange(idx, 'unit_price', e.target.value)}
+                          placeholder="0.00"
+                        />
+                      </td>
+                      <td>
+                        <div className="invoice-item-field gst-field" title={`Tax: ${formatCurrency(itemTax)}`}>
+                          {item.gst_rate !== undefined ? `${item.gst_rate}%` : '18%'}
                         </div>
-                      )}
-                      {docType === 'INVOICE' && item.product_id && (
-                        <div style={{ fontSize: '0.7rem', marginTop: '2px', color: item.qty > item.stock_qty ? 'var(--color-danger)' : 'var(--text-muted)' }}>
-                          Stock: <strong>{item.stock_qty}</strong> {item.unit || 'units'}
-                          {item.qty > item.stock_qty && ' (Exceeds available stock)'}
+                      </td>
+                      <td>
+                        <div className="invoice-item-calc">
+                          <span className="calc-val">{formatCurrency(itemBase)}</span>
                         </div>
+                      </td>
+                      {isInterState ? (
+                        <td>
+                          <div className="invoice-item-calc">
+                            <span className="calc-val">{formatCurrency(itemIgst)}</span>
+                            <span className="calc-sub">{itemGst}%</span>
+                          </div>
+                        </td>
+                      ) : (
+                        <>
+                          <td>
+                            <div className="invoice-item-calc">
+                              <span className="calc-val">{formatCurrency(itemCgst)}</span>
+                              <span className="calc-sub">{halfRate}%</span>
+                            </div>
+                          </td>
+                          <td>
+                            <div className="invoice-item-calc">
+                              <span className="calc-val">{formatCurrency(itemSgst)}</span>
+                              <span className="calc-sub">{halfRate}%</span>
+                            </div>
+                          </td>
+                        </>
                       )}
-                    </td>
-                    <td>
-                      <input
-                        type="text"
-                        className="form-input"
-                        placeholder="—"
-                        readOnly
-                        value={item.hsn_code}
-                        style={{ backgroundColor: '#f1f5f9', cursor: 'not-allowed', fontFamily: 'monospace', fontSize: '0.8rem' }}
-                      />
-                    </td>
-                    <td>
-                      <input
-                        type="number"
-                        min="1"
-                        step="any"
-                        required
-                        className="form-input"
-                        value={item.qty}
-                        onChange={(e) => handleItemChange(idx, 'qty', e.target.value)}
-                      />
-                    </td>
-                    <td>
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        required
-                        className="form-input"
-                        value={item.unit_price}
-                        onChange={(e) => handleItemChange(idx, 'unit_price', e.target.value)}
-                      />
-                    </td>
-                    <td style={{ textAlign: 'center', fontSize: '0.8rem', fontWeight: 600, color: '#475569' }}>
-                      {item.gst_rate}%
-                    </td>
-                    <td style={{ textAlign: 'right', fontWeight: 700 }}>
-                      {formatCurrency(item.line_total || 0)}
-                    </td>
-                    <td style={{ textAlign: 'center' }}>
-                      <button
-                        type="button"
-                        className="btn btn-icon btn-secondary"
-                        onClick={() => removeItemRow(idx)}
-                        disabled={items.length <= 1}
-                        style={{ color: 'var(--color-danger)' }}
-                      >
-                        <Trash2 size={15} />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                      <td>
+                        <div className="invoice-item-amount">
+                          {formatCurrency(item.line_total || 0)}
+                        </div>
+                      </td>
+                      <td style={{ textAlign: 'center' }}>
+                        <button
+                          type="button"
+                          className="invoice-item-del-btn"
+                          onClick={() => removeItemRow(idx)}
+                          disabled={items.length <= 1}
+                          title={items.length <= 1 ? 'Minimum 1 item required' : 'Remove item'}
+                        >
+                          <Trash2 size={16} />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -627,8 +720,8 @@ export default function DocumentCreateModal({
 
           <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: '0.45rem', borderLeft: '1px solid var(--border-light)', paddingLeft: '1.5rem' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.875rem' }}>
-              <span style={{ color: 'var(--text-secondary)' }}>Sub Total:</span>
-              <span style={{ fontWeight: 600 }}>{formatCurrency(subtotal)}</span>
+              <span style={{ color: 'var(--text-secondary)' }}>Total Base Price (Taxable):</span>
+              <span style={{ fontWeight: 600 }}>{formatCurrency(basePriceSubtotal)}</span>
             </div>
 
             {numDiscountPct > 0 && (
@@ -638,33 +731,15 @@ export default function DocumentCreateModal({
               </div>
             )}
 
-            {/* Show only applicable tax rows */}
-            {isInterState ? (
-              igstAmount > 0 && (
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.875rem' }}>
-                  <span style={{ color: 'var(--text-secondary)' }}>IGST:</span>
-                  <span style={{ fontWeight: 600 }}>+{formatCurrency(igstAmount)}</span>
-                </div>
-              )
-            ) : (
-              <>
-                {cgstAmount > 0 && (
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.875rem' }}>
-                    <span style={{ color: 'var(--text-secondary)' }}>CGST:</span>
-                    <span style={{ fontWeight: 600 }}>+{formatCurrency(cgstAmount)}</span>
-                  </div>
-                )}
-                {sgstAmount > 0 && (
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.875rem' }}>
-                    <span style={{ color: 'var(--text-secondary)' }}>SGST:</span>
-                    <span style={{ fontWeight: 600 }}>+{formatCurrency(sgstAmount)}</span>
-                  </div>
-                )}
-              </>
+            {roundedTaxAmount > 0 && (
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.875rem' }}>
+                <span style={{ color: 'var(--text-secondary)' }}>Total Taxes:</span>
+                <span style={{ fontWeight: 600, color: '#334155' }}>+{formatCurrency(roundedTaxAmount)}</span>
+              </div>
             )}
 
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '1.25rem', fontWeight: 800, marginTop: '0.4rem', borderTop: '2px solid var(--border-light)', paddingTop: '0.4rem', color: 'var(--color-primary)' }}>
-              <span>Total:</span>
+              <span>Total Amount:</span>
               <span>{formatCurrency(grandTotal)}</span>
             </div>
           </div>

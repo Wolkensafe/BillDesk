@@ -1,34 +1,19 @@
-import React, { useState, useRef } from 'react';
+import React, { useState } from 'react';
 import {
-  Layers,
-  ArrowRight,
-  ShieldCheck,
-  CheckCircle2,
   AlertCircle,
+  CheckCircle2,
   Eye,
   EyeOff,
-  User,
-  Mail,
-  Phone,
-  Lock,
-  UploadCloud,
-  X,
-  Building2,
-  ChevronDown,
-  ChevronUp,
-  Sparkles,
-  FileCheck2,
-  Clock,
-  Terminal,
-  Image as ImageIcon,
 } from 'lucide-react';
+import { createClient } from '../../utils/supabase/client';
 import { api } from '../../api';
-import './AuthMonochrome.css';
+import { INDIAN_STATES } from '../../utils/indianStates';
+import './AuthModernBlue.css';
+
+const supabase = createClient();
 
 export default function AuthPage({
   onLoginSuccess,
-  onBackToApp,
-  onOpenAdminApprovals,
   initialTab = 'login',
 }) {
   const [tab, setTab] = useState(initialTab); // 'login' | 'signup'
@@ -37,6 +22,7 @@ export default function AuthPage({
   const [loginUserId, setLoginUserId] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [showLoginPassword, setShowLoginPassword] = useState(false);
+  const [rememberMe, setRememberMe] = useState(true);
   const [loginLoading, setLoginLoading] = useState(false);
   const [loginError, setLoginError] = useState('');
 
@@ -45,83 +31,89 @@ export default function AuthPage({
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [orgName, setOrgName] = useState('');
-  const [logo, setLogo] = useState('');
-  const [logoFileName, setLogoFileName] = useState('');
-  const [logoUploadMode, setLogoUploadMode] = useState('file'); // 'file' | 'url'
-  const [logoUrlInput, setLogoUrlInput] = useState('');
-  const [isDraggingLogo, setIsDraggingLogo] = useState(false);
-
-  // Optional business fields accordion
-  const [showExtraDetails, setShowExtraDetails] = useState(false);
-  const [address, setAddress] = useState('');
-  const [gstin, setGstin] = useState('');
-
+  const [orgState, setOrgState] = useState('Delhi');
+  const [signupPassword, setSignupPassword] = useState('');
+  const [showSignupPassword, setShowSignupPassword] = useState(false);
   const [signupLoading, setSignupLoading] = useState(false);
   const [signupError, setSignupError] = useState('');
   const [signupSuccessData, setSignupSuccessData] = useState(null);
 
-  const fileInputRef = useRef(null);
-
-  // Handle Logo File Upload (reads file to base64 Data URL)
-  function handleFileSelected(file) {
-    if (!file) return;
-
-    if (!file.type.startsWith('image/')) {
-      alert('Please upload a valid image file (PNG, JPG, SVG, WebP).');
-      return;
-    }
-
-    if (file.size > 2 * 1024 * 1024) {
-      alert('Logo file size must be under 2MB for optimal performance.');
-      return;
-    }
-
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      setLogo(e.target.result);
-      setLogoFileName(file.name);
-    };
-    reader.readAsDataURL(file);
-  }
-
-  function handleDrop(e) {
-    e.preventDefault();
-    setIsDraggingLogo(false);
-    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-      handleFileSelected(e.dataTransfer.files[0]);
-    }
-  }
-
-  function handleRemoveLogo() {
-    setLogo('');
-    setLogoFileName('');
-    setLogoUrlInput('');
-    if (fileInputRef.current) fileInputRef.current.value = '';
-  }
-
-  function handleApplyLogoUrl() {
-    if (!logoUrlInput.trim()) return;
-    setLogo(logoUrlInput.trim());
-    setLogoFileName('Linked Web Asset');
-  }
-
-  // Handle Login
+  // Handle Login (Supports Admin Email/Phone & Team Member Employee ID)
   async function handleLogin(e) {
     e.preventDefault();
     setLoginError('');
     setLoginLoading(true);
 
     try {
-      const res = await api.login({
-        userId: loginUserId,
+      const cleanUserId = loginUserId.trim();
+      const isEmail = cleanUserId.includes('@');
+      const isPhone = /^\+?[0-9]{10,14}$/.test(cleanUserId);
+
+      // 1. If it looks like email or phone, try Supabase first
+      if (supabase && (isEmail || isPhone)) {
+        try {
+          const { data: sessionData, error: loginErrorSupabase } = await supabase.auth.signInWithPassword({
+            ...(isEmail ? { email: cleanUserId } : { phone: cleanUserId }),
+            password: loginPassword,
+          });
+
+          if (!loginErrorSupabase && sessionData?.session) {
+            const user = sessionData.session.user;
+            const org = {
+              orgId: user?.user_metadata?.orgId || user?.id || 'default',
+              orgName: user?.user_metadata?.orgName || user?.email?.split('@')[0] || 'Default Organization',
+            };
+
+            localStorage.setItem('billdesk_auth_token', sessionData.session.access_token);
+            localStorage.setItem('billdesk_org_id', org.orgId);
+            localStorage.setItem('billdesk_user', JSON.stringify(user));
+            localStorage.setItem('billdesk_org', JSON.stringify(org));
+
+            onLoginSuccess({
+              token: sessionData.session.access_token,
+              user,
+              org,
+              mustChangePassword: false,
+            });
+            return;
+          }
+        } catch (_sbErr) {
+          // Fall through to BillDesk direct API login
+        }
+      }
+
+      // 2. BillDesk Direct API Login (for Employee ID, team members, or local orgs)
+      const apiRes = await api.login({
+        userId: cleanUserId,
         password: loginPassword,
       });
 
-      if (res.success && res.data) {
-        localStorage.setItem('billdesk_auth_token', res.data.token);
-        localStorage.setItem('billdesk_org_id', res.data.org.orgId);
-        onLoginSuccess(res.data);
+      if (apiRes && apiRes.success && apiRes.data) {
+        const { token, user, org, permissions, userOrganizations, mustChangePassword } = apiRes.data;
+
+        localStorage.setItem('billdesk_auth_token', token);
+        localStorage.setItem('billdesk_org_id', org?.orgId || 'default');
+        localStorage.setItem('billdesk_user', JSON.stringify(user));
+        localStorage.setItem('billdesk_org', JSON.stringify(org));
+        if (permissions) {
+          localStorage.setItem('billdesk_permissions', JSON.stringify(permissions));
+        }
+        if (userOrganizations) {
+          localStorage.setItem('billdesk_user_orgs', JSON.stringify(userOrganizations));
+        }
+
+        onLoginSuccess({
+          token,
+          user,
+          org,
+          permissions,
+          userOrganizations,
+          mustChangePassword,
+        });
+        return;
       }
+
+      throw new Error('Invalid User ID, Employee ID or Password.');
     } catch (err) {
       setLoginError(err.message || 'Login failed. Please verify credentials.');
     } finally {
@@ -129,797 +121,494 @@ export default function AuthPage({
     }
   }
 
-  // Handle Signup
+  // Handle Signup — creates account and immediately logs in (no approval step)
   async function handleSignup(e) {
     e.preventDefault();
     setSignupError('');
     setSignupLoading(true);
 
     try {
-      const payload = {
-        username: username.trim(),
-        email: email.trim(),
-        phone: phone.trim(),
-        logo: logo.trim(),
-        orgName: (orgName || username).trim(),
-        contactName: username.trim(),
-        address: address.trim(),
-        gstin: gstin.trim(),
+      const pwd = signupPassword.trim() || 'admin123';
+      const cleanUsername = username.trim();
+      const cleanEmail = email.trim();
+      const cleanPhone = phone.trim();
+      const cleanOrgName = (orgName || username).trim();
+      const cleanOrgState = orgState.trim() || 'Delhi';
+
+      // Generate a persistent unique organization ID for new organization signup
+      const orgPrefix = cleanOrgName.replace(/[^a-zA-Z0-9]/g, '').slice(0, 4).toUpperCase() || 'ORG';
+      const randomPart = Math.random().toString(36).substring(2, 8).toUpperCase();
+      const generatedOrgId = `ORG-${orgPrefix}-${randomPart}`;
+
+      // Step 1: Create account in Supabase
+      const { data: signUpData, error: signUpError } = await supabase.auth.signUp({
+        email: cleanEmail,
+        password: pwd,
+        options: {
+          data: {
+            username: cleanUsername,
+            full_name: cleanUsername,
+            name: cleanUsername,
+            contactName: cleanUsername,
+            phone: cleanPhone,
+            orgName: cleanOrgName,
+            orgId: generatedOrgId,
+            orgState: cleanOrgState,
+          },
+        },
+      });
+
+      // Also persist to local signup metadata map so display name is instantly known across logins
+      if (cleanEmail && cleanUsername) {
+        try {
+          const namesMap = JSON.parse(localStorage.getItem('billdesk_user_names') || '{}');
+          namesMap[cleanEmail.toLowerCase()] = cleanUsername;
+          localStorage.setItem('billdesk_user_names', JSON.stringify(namesMap));
+        } catch (_e) {}
+      }
+
+      if (signUpError) {
+        throw new Error(signUpError.message);
+      }
+
+      // Step 2: If Supabase returned a session directly, use it
+      if (signUpData?.session) {
+        const user = signUpData.session.user;
+        const org = {
+          orgId: user?.user_metadata?.orgId || generatedOrgId || user?.id || 'default',
+          orgName: cleanOrgName || user?.email?.split('@')[0] || 'My Organization',
+          orgState: cleanOrgState,
+        };
+        localStorage.setItem('billdesk_auth_token', signUpData.session.access_token);
+        localStorage.setItem('billdesk_org_id', org.orgId);
+        localStorage.setItem('billdesk_org_state', cleanOrgState);
+        localStorage.setItem('billdesk_user', JSON.stringify(user));
+        localStorage.setItem('billdesk_org', JSON.stringify(org));
+
+        // Save org_state to settings
+        try {
+          await api.updateSetting('org_state', cleanOrgState);
+        } catch (_e) {}
+
+        onLoginSuccess({ token: signUpData.session.access_token, user, org, mustChangePassword: false });
+        return;
+      }
+
+      // Step 3: Supabase email confirmation is on — sign in immediately with the credentials
+      const { data: sessionData, error: signInError } = await supabase.auth.signInWithPassword({
+        email: cleanEmail,
+        password: pwd,
+      });
+
+      if (signInError) {
+        // Account created but can't auto-login (e.g. email confirmation enabled in Supabase dashboard)
+        // Show a friendly message telling them to check email and log in
+        localStorage.setItem('billdesk_org_state', cleanOrgState);
+        setSignupSuccessData({ orgName: cleanOrgName, orgId: generatedOrgId, email: cleanEmail, username: cleanUsername });
+        return;
+      }
+
+      const user = sessionData?.session?.user || sessionData?.user;
+      const org = {
+        orgId: user?.user_metadata?.orgId || generatedOrgId || user?.id || 'default',
+        orgName: cleanOrgName || user?.email?.split('@')[0] || 'My Organization',
+        orgState: cleanOrgState,
       };
 
-      const res = await api.signup(payload);
+      localStorage.setItem('billdesk_auth_token', sessionData.session.access_token);
+      localStorage.setItem('billdesk_org_id', org.orgId);
+      localStorage.setItem('billdesk_org_state', cleanOrgState);
+      localStorage.setItem('billdesk_user', JSON.stringify(user));
+      localStorage.setItem('billdesk_org', JSON.stringify(org));
 
-      if (res.success) {
-        setSignupSuccessData(res);
-      }
+      // Save org_state to settings
+      try {
+        await api.updateSetting('org_state', cleanOrgState);
+      } catch (_e) {}
+
+      onLoginSuccess({ token: sessionData.session.access_token, user, org, mustChangePassword: false });
     } catch (err) {
-      setSignupError(err.message || 'Failed to submit registration request.');
+      setSignupError(err.message || 'Failed to create account. Please try again.');
     } finally {
       setSignupLoading(false);
     }
   }
 
-  // Quick Approve in Dev Mode
-  async function handleQuickApprove(token) {
-    try {
-      const res = await api.approveOrg(token);
-      if (res.success) {
-        setTab('login');
-        setLoginUserId(username || email || phone);
-        setLoginPassword('admin123');
-        setSignupSuccessData(null);
-        alert(
-          `Organization approved!\nUser ID: ${username || email || phone}\nPassword: admin123`
-        );
-      }
-    } catch (err) {
-      alert('Approval failed: ' + err.message);
-    }
+  function handleForgotPassword(e) {
+    e.preventDefault();
+    alert('To reset your password, please contact support at contact@wolkensafe.com.');
   }
 
-  // Monogram generation helper
-  const monogram = (orgName || username || 'Org')
-    .slice(0, 2)
-    .toUpperCase();
-
   return (
-    <div className="mono-auth-canvas">
-      {/* Top Header */}
-      <header className="mono-auth-header">
-        <div className="mono-brand-lockup" onClick={() => setTab('login')} style={{ cursor: 'pointer' }}>
-          <div className="mono-emblem">
-            <Layers size={18} strokeWidth={2.5} />
-          </div>
-          <span className="mono-brand-name">BillDesk</span>
-          <span className="mono-brand-badge">Enterprise Mono</span>
-        </div>
-
-        <div className="mono-header-actions">
-          {onOpenAdminApprovals && (
-            <button
-              type="button"
-              className="mono-btn-ghost"
-              onClick={onOpenAdminApprovals}
-              title="Admin Approval Gateway"
-            >
-              <ShieldCheck size={15} />
-              <span>Admin Approvals</span>
-            </button>
-          )}
-
-          {onBackToApp && (
-            <button
-              type="button"
-              className="mono-btn-ghost"
-              onClick={onBackToApp}
-              title="Explore Demo Workspace"
-            >
-              <span>Explore Demo Workspace</span>
-              <ArrowRight size={15} />
-            </button>
-          )}
-        </div>
-      </header>
-
-      {/* Main Authentication Body */}
-      <main className="mono-auth-body">
-        {/* Left Pane: Creative Monochrome Showcase */}
-        <section className="mono-showcase-pane">
-          <div className="mono-status-indicator">
-            <span className="mono-status-pip"></span>
-            <span>MULTI-TENANT ORG INFRASTRUCTURE • ACTIVE</span>
+    <div className="wb-auth-wrapper">
+      <div className="wb-auth-card">
+        {/* ==========================================================================
+            LEFT HERO PANE: Vibrant Royal Blue WolkenSafe & BillDesk Branding
+            ========================================================================== */}
+        <div className="wb-hero-pane">
+          {/* Top Brand Identity */}
+          <div className="wb-brand-lockup">
+            <div className="wb-brand-icon-box">
+              {/* Speed Lines Invoice Icon Matching Screenshot */}
+              <svg width="34" height="34" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <path d="M4 13H11" stroke="white" strokeWidth="2.5" strokeLinecap="round" />
+                <path d="M2 18H13" stroke="white" strokeWidth="2.5" strokeLinecap="round" />
+                <path d="M5 23H10" stroke="white" strokeWidth="2.5" strokeLinecap="round" />
+                <rect x="14" y="6" width="17" height="24" rx="3.5" stroke="white" strokeWidth="2.5" fill="none" />
+                <line x1="18.5" y1="12" x2="26.5" y2="12" stroke="white" strokeWidth="2" strokeLinecap="round" />
+                <line x1="18.5" y1="17" x2="26.5" y2="17" stroke="white" strokeWidth="2" strokeLinecap="round" />
+                <line x1="18.5" y1="22" x2="23" y2="22" stroke="white" strokeWidth="2" strokeLinecap="round" />
+              </svg>
+            </div>
+            <div className="wb-brand-text-group">
+              <span className="wb-brand-title">BillDesk</span>
+              <span className="wb-brand-badge">WolkenSafe Suite</span>
+            </div>
           </div>
 
-          <div>
-            <h1 className="mono-hero-headline">
-              Financial Architecture <br />
-              <span className="mono-hero-gradient-text">for Modern Orgs.</span>
+          {/* Center Main Headline */}
+          <div className="wb-hero-content">
+            <h1 className="wb-hero-headline">
+              Send and<br />
+              receive invoice<br />
+              is now super easy.
             </h1>
-            <p className="mono-hero-subtext" style={{ marginTop: '16px' }}>
-              Precision invoicing, automated inventory ledgers, and dedicated
-              Google Sheet data containment designed with distraction-free
-              monochromatic purity.
+            <p className="wb-hero-subtext">
+              Precision billing, real-time multi-tenant inventory, and effortless financial management powered by WolkenSafe.
             </p>
           </div>
 
-          <div className="mono-feature-deck">
-            <div className="mono-feature-card">
-              <div className="mono-feature-icon-box">
-                <Building2 size={18} />
-              </div>
-              <div>
-                <div className="mono-feature-title">Isolated Organization Tenants</div>
-                <p className="mono-feature-desc">
-                  Every registered organization receives its own dedicated database
-                  pipeline and audit trail upon approval.
-                </p>
-              </div>
-            </div>
-
-            <div className="mono-feature-card">
-              <div className="mono-feature-icon-box">
-                <FileCheck2 size={18} />
-              </div>
-              <div>
-                <div className="mono-feature-title">High-Contrast Thermal & Tax Invoices</div>
-                <p className="mono-feature-desc">
-                  Generate print-ready estimates, delivery memos, and GST/VAT invoices
-                  with zero friction.
-                </p>
+          {/* Bottom Glassmorphism Testimonial Card */}
+          <div className="wb-hero-footer">
+            <div className="wb-glass-card">
+              <p className="wb-glass-quote">
+                "BillDesk by WolkenSafe automated our billing and stock ledgers in minutes. High-speed, intuitive, and reliable."
+              </p>
+              <div className="wb-author-row">
+                <img
+                  src="https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=120&q=80"
+                  alt="Sam Jane"
+                  className="wb-avatar"
+                  onError={(e) => {
+                    e.currentTarget.style.display = 'none';
+                    const fallback = e.currentTarget.nextElementSibling;
+                    if (fallback) fallback.style.display = 'flex';
+                  }}
+                />
+                <div className="wb-avatar-fallback" style={{ display: 'none' }}>SJ</div>
+                <div className="wb-author-info">
+                  <span className="wb-author-name">Sam Jane</span>
+                  <span className="wb-author-role">Entrepreneur • WolkenSafe Verified</span>
+                </div>
               </div>
             </div>
 
-            <div className="mono-feature-card">
-              <div className="mono-feature-icon-box">
-                <Sparkles size={18} />
-              </div>
-              <div>
-                <div className="mono-feature-title">Real-Time Inventory Synchronization</div>
-                <p className="mono-feature-desc">
-                  Automated stock movement logs, low inventory alerts, and instant SKU
-                  pricing calculators.
-                </p>
-              </div>
+            {/* Slider Dots */}
+            <div className="wb-slider-dots">
+              <span className="wb-dot-bar"></span>
+              <span className="wb-dot-circle"></span>
+              <span className="wb-dot-circle"></span>
             </div>
           </div>
+        </div>
 
-          <div className="mono-metric-ticker">
+        {/* ==========================================================================
+            RIGHT FORM PANE: Clean Floating Notched Input Form
+            ========================================================================== */}
+        <div className="wb-form-pane">
+          {tab === 'login' ? (
+            /* LOGIN VIEW */
             <div>
-              <div className="mono-metric-val">100%</div>
-              <div className="mono-metric-label">Monochrome Purity</div>
-            </div>
-            <div>
-              <div className="mono-metric-val">&lt; 180ms</div>
-              <div className="mono-metric-label">Execution Latency</div>
-            </div>
-            <div>
-              <div className="mono-metric-val">SHA-256</div>
-              <div className="mono-metric-label">Credential Vault</div>
-            </div>
-          </div>
-        </section>
+              <div className="wb-form-header">
+                <h2 className="wb-form-title">Login</h2>
+                <p className="wb-form-subtitle">Login to BillDesk</p>
+              </div>
 
-        {/* Right Pane: Monochromatic Form Card */}
-        <section className="mono-card-wrapper">
-          <div className="mono-card">
-            {/* Tab Selector */}
-            <div className="mono-tabs-pill">
-              <button
-                type="button"
-                className={`mono-tab-btn ${tab === 'login' ? 'active' : ''}`}
-                onClick={() => {
-                  setTab('login');
-                  setSignupSuccessData(null);
-                  setLoginError('');
-                }}
-              >
-                Sign In
-              </button>
-              <button
-                type="button"
-                className={`mono-tab-btn ${tab === 'signup' ? 'active' : ''}`}
-                onClick={() => {
-                  setTab('signup');
-                  setSignupSuccessData(null);
-                  setSignupError('');
-                }}
-              >
-                Register Organization
-              </button>
-            </div>
+              {loginError && (
+                <div className="wb-alert-box error">
+                  <AlertCircle size={18} style={{ flexShrink: 0 }} />
+                  <span>{loginError}</span>
+                </div>
+              )}
 
-            {/* TAB 1: LOGIN */}
-            {tab === 'login' && (
-              <div>
-                <div className="mono-card-header">
-                  <h2 className="mono-card-title">Organization Portal</h2>
-                  <p className="mono-card-subtitle">
-                    Enter your registered Username, Email, or Phone number
-                  </p>
+              <form onSubmit={handleLogin}>
+                {/* Member Name / User ID / Employee ID */}
+                <div className="wb-notch-field">
+                  <label className="wb-notch-label">Employee ID or Email</label>
+                  <input
+                    type="text"
+                    className="wb-notch-input"
+                    placeholder="e.g. EMP001 or email"
+                    value={loginUserId}
+                    onChange={(e) => setLoginUserId(e.target.value)}
+                    required
+                    autoFocus
+                  />
                 </div>
 
-                {loginError && (
-                  <div className="mono-alert error" style={{ marginBottom: '18px' }}>
-                    <AlertCircle size={18} style={{ flexShrink: 0, marginTop: '2px' }} />
-                    <div>{loginError}</div>
-                  </div>
-                )}
+                {/* Password */}
+                <div className="wb-notch-field">
+                  <label className="wb-notch-label">Password</label>
+                  <input
+                    type={showLoginPassword ? 'text' : 'password'}
+                    className="wb-notch-input"
+                    placeholder="Enter your password"
+                    value={loginPassword}
+                    onChange={(e) => setLoginPassword(e.target.value)}
+                    required
+                  />
+                  <button
+                    type="button"
+                    className="wb-eye-btn"
+                    onClick={() => setShowLoginPassword(!showLoginPassword)}
+                    title={showLoginPassword ? 'Hide password' : 'Show password'}
+                  >
+                    {showLoginPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                  </button>
+                </div>
 
-                <form onSubmit={handleLogin} className="mono-form">
-                  <div className="mono-form-group">
-                    <label className="mono-label">
-                      <span>User ID</span>
-                      <span className="mono-label-hint">Username, Email, or Phone</span>
-                    </label>
-                    <div className="mono-input-wrap">
-                      <div className="mono-input-icon">
-                        <User size={16} />
-                      </div>
+                {/* Remember me & Forgot Password */}
+                <div className="wb-actions-row">
+                  <label className="wb-remember-label">
+                    <input
+                      type="checkbox"
+                      checked={rememberMe}
+                      onChange={(e) => setRememberMe(e.target.checked)}
+                      className="wb-checkbox"
+                    />
+                    <span>Remember me</span>
+                  </label>
+
+                  <a href="#forgot" onClick={handleForgotPassword} className="wb-forgot-link">
+                    Forgot Password?
+                  </a>
+                </div>
+
+                {/* Login Button */}
+                <button
+                  type="submit"
+                  className="wb-submit-btn"
+                  disabled={loginLoading}
+                >
+                  {loginLoading ? 'Logging In...' : 'Login'}
+                </button>
+              </form>
+
+              {/* Bottom Switch to Sign Up */}
+              <div className="wb-footer-switch">
+                <span>Don't have an account?</span>
+                <button
+                  type="button"
+                  className="wb-switch-link"
+                  onClick={() => {
+                    setTab('signup');
+                    setLoginError('');
+                    setSignupError('');
+                    setSignupSuccessData(null);
+                  }}
+                >
+                  Create Account
+                </button>
+              </div>
+            </div>
+          ) : (
+            /* SIGN UP VIEW */
+            <div>
+              {signupSuccessData ? (
+                <div style={{ textAlign: 'center', padding: '1.5rem 0' }}>
+                  <div
+                    style={{
+                      width: '56px',
+                      height: '56px',
+                      borderRadius: '50%',
+                      background: '#ecfdf5',
+                      border: '2px solid #10b981',
+                      color: '#10b981',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      margin: '0 auto 18px',
+                    }}
+                  >
+                    <CheckCircle2 size={30} />
+                  </div>
+                  <h3 className="wb-form-title" style={{ fontSize: '1.75rem', marginBottom: '8px' }}>
+                    Account Created!
+                  </h3>
+                  <p className="wb-form-subtitle" style={{ marginBottom: '8px' }}>
+                    Welcome, <strong>{signupSuccessData.username || signupSuccessData.orgName}</strong>!
+                  </p>
+                  {signupSuccessData.orgId && (
+                    <div
+                      style={{
+                        margin: '10px auto 16px',
+                        padding: '6px 14px',
+                        background: '#f1f5f9',
+                        borderRadius: '6px',
+                        display: 'inline-block',
+                        fontSize: '0.825rem',
+                        color: '#334155',
+                        fontWeight: 600,
+                        letterSpacing: '0.04em',
+                      }}
+                    >
+                      Organization ID: <span style={{ color: '#4f46e5', fontWeight: 800 }}>{signupSuccessData.orgId}</span>
+                    </div>
+                  )}
+                  <p className="wb-form-subtitle" style={{ marginBottom: '28px', fontSize: '0.85rem' }}>
+                    Check <strong>{signupSuccessData.email}</strong> for a confirmation link, then come back and log in.
+                  </p>
+                  <button
+                    type="button"
+                    className="wb-submit-btn"
+                    onClick={() => {
+                      setTab('login');
+                      setLoginUserId(signupSuccessData.email || signupSuccessData.username);
+                      setSignupSuccessData(null);
+                    }}
+                  >
+                    Go to Login
+                  </button>
+                </div>
+              ) : (
+                <div>
+                  <div className="wb-form-header">
+                    <h2 className="wb-form-title">Create Account</h2>
+                    <p className="wb-form-subtitle">Register for BillDesk by WolkenSafe</p>
+                  </div>
+
+                  {signupError && (
+                    <div className="wb-alert-box error">
+                      <AlertCircle size={18} style={{ flexShrink: 0 }} />
+                      <span>{signupError}</span>
+                    </div>
+                  )}
+
+                  <form onSubmit={handleSignup}>
+                    {/* Full Name */}
+                    <div className="wb-notch-field">
+                      <label className="wb-notch-label">Member Name</label>
                       <input
                         type="text"
-                        className="mono-input"
-                        placeholder="e.g. acme_admin, admin@acme.com, or 9876543210"
-                        value={loginUserId}
-                        onChange={(e) => setLoginUserId(e.target.value)}
+                        className="wb-notch-input"
+                        placeholder="John Doe"
+                        value={username}
+                        onChange={(e) => setUsername(e.target.value)}
                         required
                         autoFocus
                       />
                     </div>
-                  </div>
 
-                  <div className="mono-form-group">
-                    <div className="mono-label-row">
-                      <label className="mono-label">Password</label>
-                      <span className="mono-label-hint">
-                        Default is <code>admin123</code>
-                      </span>
-                    </div>
-                    <div className="mono-input-wrap">
-                      <div className="mono-input-icon">
-                        <Lock size={16} />
-                      </div>
+                    {/* Email */}
+                    <div className="wb-notch-field">
+                      <label className="wb-notch-label">Work Email</label>
                       <input
-                        type={showLoginPassword ? 'text' : 'password'}
-                        className="mono-input"
-                        placeholder="Enter your password"
-                        value={loginPassword}
-                        onChange={(e) => setLoginPassword(e.target.value)}
+                        type="email"
+                        className="wb-notch-input"
+                        placeholder="name@company.com"
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        required
+                      />
+                    </div>
+
+                    {/* Phone Number */}
+                    <div className="wb-notch-field">
+                      <label className="wb-notch-label">Phone Number</label>
+                      <input
+                        type="tel"
+                        className="wb-notch-input"
+                        placeholder="+1 555-0199 or 9876543210"
+                        value={phone}
+                        onChange={(e) => setPhone(e.target.value)}
+                        required
+                      />
+                    </div>
+
+                    {/* Organization Name */}
+                    <div className="wb-notch-field">
+                      <label className="wb-notch-label">Organization Name</label>
+                      <input
+                        type="text"
+                        className="wb-notch-input"
+                        placeholder="Acme Enterprises"
+                        value={orgName}
+                        onChange={(e) => setOrgName(e.target.value)}
+                        required
+                      />
+                    </div>
+
+                    {/* State of Registration */}
+                    <div className="wb-notch-field">
+                      <label className="wb-notch-label">State of Registration</label>
+                      <select
+                        className="wb-notch-input"
+                        value={orgState}
+                        onChange={(e) => setOrgState(e.target.value)}
+                        required
+                        style={{ cursor: 'pointer' }}
+                      >
+                        {INDIAN_STATES.map((st) => (
+                          <option key={st} value={st}>
+                            {st}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {/* Password */}
+                    <div className="wb-notch-field">
+                      <label className="wb-notch-label">Password</label>
+                      <input
+                        type={showSignupPassword ? 'text' : 'password'}
+                        className="wb-notch-input"
+                        placeholder="Create a secure password"
+                        value={signupPassword}
+                        onChange={(e) => setSignupPassword(e.target.value)}
                         required
                       />
                       <button
                         type="button"
-                        className="mono-eye-btn"
-                        onClick={() => setShowLoginPassword(!showLoginPassword)}
-                        title={showLoginPassword ? 'Hide password' : 'Show password'}
+                        className="wb-eye-btn"
+                        onClick={() => setShowSignupPassword(!showSignupPassword)}
+                        title={showSignupPassword ? 'Hide password' : 'Show password'}
                       >
-                        {showLoginPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                        {showSignupPassword ? <EyeOff size={18} /> : <Eye size={18} />}
                       </button>
                     </div>
-                  </div>
 
-                  <button
-                    type="submit"
-                    className="mono-btn-primary"
-                    disabled={loginLoading}
-                  >
-                    <span>{loginLoading ? 'Authenticating...' : 'Sign In to Workspace'}</span>
-                    <ArrowRight size={16} />
-                  </button>
-
-                  {/* Dev Fast Testing Fill */}
-                  <div className="mono-preset-bar">
-                    <span>⚡ Quick Test Admin Credentials</span>
+                    {/* Submit Button */}
                     <button
-                      type="button"
-                      className="mono-preset-btn"
-                      onClick={() => {
-                        setLoginUserId('admin@billdesk.io');
-                        setLoginPassword('admin123');
-                      }}
+                      type="submit"
+                      className="wb-submit-btn"
+                      disabled={signupLoading}
+                      style={{ marginTop: '0.5rem' }}
                     >
-                      Fill Demo
+                      {signupLoading ? 'Creating Account...' : 'Create Account'}
                     </button>
-                  </div>
-                </form>
+                  </form>
 
-                <div
-                  style={{
-                    marginTop: '24px',
-                    paddingTop: '16px',
-                    borderTop: '1px solid var(--mono-border-subtle)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                  }}
-                >
-                  <button
-                    type="button"
-                    onClick={() => setTab('signup')}
-                    style={{
-                      background: 'none',
-                      border: 'none',
-                      color: 'var(--mono-text-pure)',
-                      fontSize: '0.825rem',
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                      padding: 0,
-                    }}
-                  >
-                    New organization? Register here →
-                  </button>
-
-                  {onBackToApp && (
+                  {/* Bottom Switch to Login */}
+                  <div className="wb-footer-switch">
+                    <span>Already have an account?</span>
                     <button
                       type="button"
-                      onClick={onBackToApp}
-                      style={{
-                        background: 'none',
-                        border: 'none',
-                        color: 'var(--mono-text-dim)',
-                        fontSize: '0.8rem',
-                        cursor: 'pointer',
-                        padding: 0,
-                      }}
-                    >
-                      Explore Demo Workspace →
-                    </button>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {/* TAB 2: SIGNUP */}
-            {tab === 'signup' && (
-              <div>
-                {signupSuccessData ? (
-                  /* Success View */
-                  <div style={{ textAlign: 'center', padding: '8px 0' }}>
-                    <div
-                      style={{
-                        width: '56px',
-                        height: '56px',
-                        borderRadius: '50%',
-                        background: 'rgba(255, 255, 255, 0.1)',
-                        border: '1px solid #ffffff',
-                        color: '#ffffff',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        margin: '0 auto 16px',
-                      }}
-                    >
-                      <Clock size={28} />
-                    </div>
-
-                    <h3 className="mono-card-title">Registration Submitted!</h3>
-                    <p className="mono-card-subtitle" style={{ marginBottom: '20px' }}>
-                      Approval request dispatched to administrator{' '}
-                      <strong>wolkensafe@gmail.com</strong>
-                    </p>
-
-                    <div className="mono-details-card" style={{ marginBottom: '20px' }}>
-                      {logo && (
-                        <div
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            padding: '8px 0',
-                            borderBottom: '1px solid var(--mono-border-subtle)',
-                          }}
-                        >
-                          <img
-                            src={logo}
-                            alt="Org Logo"
-                            style={{
-                              maxHeight: '44px',
-                              maxWidth: '120px',
-                              objectFit: 'contain',
-                              background: '#ffffff',
-                              padding: '4px',
-                              borderRadius: '6px',
-                            }}
-                          />
-                        </div>
-                      )}
-                      <div className="mono-details-row">
-                        <span className="mono-details-label">Organization:</span>
-                        <span className="mono-details-value">{signupSuccessData.orgName}</span>
-                      </div>
-                      <div className="mono-details-row">
-                        <span className="mono-details-label">Username:</span>
-                        <span className="mono-details-value">
-                          {signupSuccessData.username || username}
-                        </span>
-                      </div>
-                      <div className="mono-details-row">
-                        <span className="mono-details-label">Email:</span>
-                        <span className="mono-details-value">{email}</span>
-                      </div>
-                      <div className="mono-details-row">
-                        <span className="mono-details-label">Phone:</span>
-                        <span className="mono-details-value">{phone}</span>
-                      </div>
-                      <div className="mono-details-row">
-                        <span className="mono-details-label">Status:</span>
-                        <span className="mono-details-value">PENDING_APPROVAL</span>
-                      </div>
-                      <div className="mono-details-row">
-                        <span className="mono-details-label">Default Password:</span>
-                        <span className="mono-details-value">admin123</span>
-                      </div>
-                    </div>
-
-                    {/* Dev 1-Click Approve Test Button */}
-                    {signupSuccessData._devApprovalToken && (
-                      <div
-                        style={{
-                          background: 'rgba(255, 255, 255, 0.04)',
-                          border: '1px dashed rgba(255, 255, 255, 0.25)',
-                          borderRadius: '10px',
-                          padding: '14px',
-                          marginBottom: '16px',
-                          textAlign: 'left',
-                        }}
-                      >
-                        <div style={{ fontSize: '0.75rem', color: '#a1a1aa', marginBottom: '8px' }}>
-                          ⚡ <strong>Instant Testing:</strong> One-click approval is available:
-                        </div>
-                        <button
-                          type="button"
-                          className="mono-btn-primary"
-                          onClick={() => handleQuickApprove(signupSuccessData._devApprovalToken)}
-                          style={{ margin: 0 }}
-                        >
-                          <CheckCircle2 size={16} />
-                          <span>1-Click Approve & Log In Now</span>
-                        </button>
-                      </div>
-                    )}
-
-                    <button
-                      type="button"
-                      className="mono-btn-secondary"
+                      className="wb-switch-link"
                       onClick={() => {
                         setTab('login');
-                        setLoginUserId(username || email || phone);
-                        setSignupSuccessData(null);
+                        setLoginError('');
+                        setSignupError('');
                       }}
                     >
-                      Go to Sign In
+                      Login
                     </button>
                   </div>
-                ) : (
-                  /* Registration Form */
-                  <div>
-                    <div className="mono-card-header">
-                      <h2 className="mono-card-title">Register Organization</h2>
-                      <p className="mono-card-subtitle">
-                        Create an enterprise workspace with isolated database sheets
-                      </p>
-                    </div>
-
-                    <div className="mono-alert info" style={{ marginBottom: '16px' }}>
-                      <Terminal size={16} style={{ flexShrink: 0, marginTop: '2px' }} />
-                      <div>
-                        Registration will be sent to <strong>wolkensafe@gmail.com</strong> for
-                        provisioning. Default credentials (Password: <code>admin123</code>) are
-                        granted upon approval.
-                      </div>
-                    </div>
-
-                    {signupError && (
-                      <div className="mono-alert error" style={{ marginBottom: '16px' }}>
-                        <AlertCircle size={18} style={{ flexShrink: 0, marginTop: '2px' }} />
-                        <div>{signupError}</div>
-                      </div>
-                    )}
-
-                    <form onSubmit={handleSignup} className="mono-form">
-                      {/* USERNAME */}
-                      <div className="mono-form-group">
-                        <label className="mono-label">
-                          <span>Username</span>
-                          <span style={{ color: '#ffffff' }}>*</span>
-                        </label>
-                        <div className="mono-input-wrap">
-                          <div className="mono-input-icon">
-                            <User size={16} />
-                          </div>
-                          <input
-                            type="text"
-                            className="mono-input"
-                            placeholder="e.g. apex_traders or alex99"
-                            value={username}
-                            onChange={(e) => setUsername(e.target.value)}
-                            required
-                            autoFocus
-                          />
-                        </div>
-                      </div>
-
-                      {/* EMAIL */}
-                      <div className="mono-form-group">
-                        <label className="mono-label">
-                          <span>Work Email</span>
-                          <span style={{ color: '#ffffff' }}>*</span>
-                        </label>
-                        <div className="mono-input-wrap">
-                          <div className="mono-input-icon">
-                            <Mail size={16} />
-                          </div>
-                          <input
-                            type="email"
-                            className="mono-input"
-                            placeholder="e.g. billing@company.com"
-                            value={email}
-                            onChange={(e) => setEmail(e.target.value)}
-                            required
-                          />
-                        </div>
-                      </div>
-
-                      {/* PHONE NUMBER */}
-                      <div className="mono-form-group">
-                        <label className="mono-label">
-                          <span>Phone Number</span>
-                          <span style={{ color: '#ffffff' }}>*</span>
-                        </label>
-                        <div className="mono-input-wrap">
-                          <div className="mono-input-icon">
-                            <Phone size={16} />
-                          </div>
-                          <input
-                            type="tel"
-                            className="mono-input"
-                            placeholder="e.g. +1 555-0199 or 9876543210"
-                            value={phone}
-                            onChange={(e) => setPhone(e.target.value)}
-                            required
-                          />
-                        </div>
-                      </div>
-
-                      {/* ORGANIZATION LOGO (OPTIONAL) */}
-                      <div className="mono-form-group">
-                        <div className="mono-label-row">
-                          <label className="mono-label">
-                            <span>Organization Logo</span>
-                            <span className="mono-label-hint">(Optional)</span>
-                          </label>
-                          <div style={{ display: 'flex', gap: '8px' }}>
-                            <button
-                              type="button"
-                              onClick={() => setLogoUploadMode('file')}
-                              style={{
-                                background: 'none',
-                                border: 'none',
-                                color: logoUploadMode === 'file' ? '#ffffff' : 'var(--mono-text-dim)',
-                                fontSize: '0.725rem',
-                                fontWeight: 700,
-                                cursor: 'pointer',
-                              }}
-                            >
-                              Upload File
-                            </button>
-                            <span style={{ color: 'var(--mono-text-dim)', fontSize: '0.725rem' }}>•</span>
-                            <button
-                              type="button"
-                              onClick={() => setLogoUploadMode('url')}
-                              style={{
-                                background: 'none',
-                                border: 'none',
-                                color: logoUploadMode === 'url' ? '#ffffff' : 'var(--mono-text-dim)',
-                                fontSize: '0.725rem',
-                                fontWeight: 700,
-                                cursor: 'pointer',
-                              }}
-                            >
-                              Image URL
-                            </button>
-                          </div>
-                        </div>
-
-                        {/* File Upload Mode */}
-                        {logoUploadMode === 'file' ? (
-                          <div
-                            className={`mono-logo-uploader ${isDraggingLogo ? 'dragging' : ''}`}
-                            onDragOver={(e) => {
-                              e.preventDefault();
-                              setIsDraggingLogo(true);
-                            }}
-                            onDragLeave={() => setIsDraggingLogo(false)}
-                            onDrop={handleDrop}
-                            onClick={() => {
-                              if (!logo && fileInputRef.current) fileInputRef.current.click();
-                            }}
-                          >
-                            <input
-                              type="file"
-                              ref={fileInputRef}
-                              accept="image/*"
-                              style={{ display: 'none' }}
-                              onChange={(e) => {
-                                if (e.target.files && e.target.files[0]) {
-                                  handleFileSelected(e.target.files[0]);
-                                }
-                              }}
-                            />
-
-                            {logo ? (
-                              <div className="mono-logo-preview-state">
-                                <div className="mono-logo-thumb-wrapper">
-                                  <img src={logo} alt="Organization Logo" className="mono-logo-thumb" />
-                                  <div className="mono-logo-thumb-info">
-                                    <span className="mono-logo-thumb-name">
-                                      {logoFileName || 'Custom Logo Attached'}
-                                    </span>
-                                    <span className="mono-logo-thumb-badge">
-                                      <CheckCircle2 size={12} /> Ready for documents
-                                    </span>
-                                  </div>
-                                </div>
-                                <button
-                                  type="button"
-                                  className="mono-logo-remove-btn"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleRemoveLogo();
-                                  }}
-                                >
-                                  <X size={13} />
-                                  <span>Remove</span>
-                                </button>
-                              </div>
-                            ) : (
-                              <div className="mono-logo-empty-state">
-                                <div className="mono-logo-placeholder-avatar">
-                                  {monogram}
-                                </div>
-                                <div className="mono-logo-upload-prompt">
-                                  <span className="mono-logo-prompt-main">
-                                    Click or drop brand logo here
-                                  </span>
-                                  <span className="mono-logo-prompt-sub">
-                                    PNG, SVG, JPG, WebP up to 2MB (Monogram fallback enabled)
-                                  </span>
-                                </div>
-                                <UploadCloud size={20} color="var(--mono-text-dim)" />
-                              </div>
-                            )}
-                          </div>
-                        ) : (
-                          /* URL Input Mode */
-                          <div style={{ display: 'flex', gap: '8px' }}>
-                            <div className="mono-input-wrap" style={{ flex: 1 }}>
-                              <div className="mono-input-icon">
-                                <ImageIcon size={16} />
-                              </div>
-                              <input
-                                type="url"
-                                className="mono-input"
-                                placeholder="https://example.com/logo.png"
-                                value={logoUrlInput}
-                                onChange={(e) => setLogoUrlInput(e.target.value)}
-                              />
-                            </div>
-                            <button
-                              type="button"
-                              className="mono-btn-secondary"
-                              style={{ width: 'auto', padding: '0 16px' }}
-                              onClick={handleApplyLogoUrl}
-                            >
-                              Apply
-                            </button>
-                          </div>
-                        )}
-                      </div>
-
-                      {/* OPTIONAL ORGANIZATION / BUSINESS NAME */}
-                      <div className="mono-form-group">
-                        <div className="mono-label-row">
-                          <label className="mono-label">
-                            <span>Business / Trade Name</span>
-                            <span className="mono-label-hint">(Optional)</span>
-                          </label>
-                        </div>
-                        <div className="mono-input-wrap">
-                          <div className="mono-input-icon">
-                            <Building2 size={16} />
-                          </div>
-                          <input
-                            type="text"
-                            className="mono-input"
-                            placeholder={username ? `${username}'s Enterprise` : 'e.g. Apex Global Traders'}
-                            value={orgName}
-                            onChange={(e) => setOrgName(e.target.value)}
-                          />
-                        </div>
-                      </div>
-
-                      {/* EXPANDABLE EXTRA BUSINESS DETAILS (Address & GSTIN) */}
-                      <div>
-                        <button
-                          type="button"
-                          className="mono-accordion-header"
-                          style={{ width: '100%' }}
-                          onClick={() => setShowExtraDetails(!showExtraDetails)}
-                        >
-                          <span>Additional Tax & Address Details (Optional)</span>
-                          {showExtraDetails ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-                        </button>
-
-                        {showExtraDetails && (
-                          <div className="mono-accordion-content">
-                            <div className="mono-form-group">
-                              <label className="mono-label">Registered Address</label>
-                              <input
-                                type="text"
-                                className="mono-input no-icon"
-                                placeholder="City, State, Country"
-                                value={address}
-                                onChange={(e) => setAddress(e.target.value)}
-                              />
-                            </div>
-
-                            <div className="mono-form-group">
-                              <label className="mono-label">GSTIN / Tax Registration ID</label>
-                              <input
-                                type="text"
-                                className="mono-input no-icon"
-                                placeholder="e.g. 29AAAAA0000A1Z5"
-                                value={gstin}
-                                onChange={(e) => setGstin(e.target.value)}
-                              />
-                            </div>
-                          </div>
-                        )}
-                      </div>
-
-                      <button
-                        type="submit"
-                        className="mono-btn-primary"
-                        disabled={signupLoading}
-                      >
-                        <span>
-                          {signupLoading
-                            ? 'Submitting Request...'
-                            : 'Submit Organization for Approval'}
-                        </span>
-                        <ArrowRight size={16} />
-                      </button>
-                    </form>
-
-                    <div
-                      style={{
-                        marginTop: '20px',
-                        paddingTop: '16px',
-                        borderTop: '1px solid var(--mono-border-subtle)',
-                        textAlign: 'center',
-                      }}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => setTab('login')}
-                        style={{
-                          background: 'none',
-                          border: 'none',
-                          color: 'var(--mono-text-pure)',
-                          fontSize: '0.825rem',
-                          fontWeight: 600,
-                          cursor: 'pointer',
-                        }}
-                      >
-                        Already have an organization? Sign in here →
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        </section>
-      </main>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   );
 }
