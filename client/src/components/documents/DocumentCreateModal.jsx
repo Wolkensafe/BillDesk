@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useId } from 'react';
 import { Plus, Trash2, AlertCircle } from 'lucide-react';
 import Modal from '../common/Modal';
 import Autocomplete from '../common/Autocomplete';
@@ -14,6 +14,7 @@ export default function DocumentCreateModal({
   isOpen,
   onClose,
   initialType = 'INVOICE',
+  editingDoc = null,
   onSuccess,
 }) {
   const [docType, setDocType] = useState(initialType);
@@ -36,6 +37,17 @@ export default function DocumentCreateModal({
     return 'Delhi';
   })();
 
+  const defaultShopName = (() => {
+    try {
+      const orgRaw = localStorage.getItem('billdesk_org');
+      if (orgRaw) {
+        const parsed = JSON.parse(orgRaw);
+        if (parsed?.orgName) return parsed.orgName;
+      }
+    } catch (_e) {}
+    return '';
+  })();
+
   const [placeOfSupply, setPlaceOfSupply] = useState(defaultOrgState);
 
   const [docDate, setDocDate] = useState(getTodayString);
@@ -43,13 +55,23 @@ export default function DocumentCreateModal({
   const [customTerms, setCustomTerms] = useState('');
   const [dueDate, setDueDate] = useState('');
 
-  const [discountPct, setDiscountPct] = useState(0);
+  const [bulkDiscountPct, setBulkDiscountPct] = useState('');
 
   const [products, setProducts] = useState([]);
   const [customers, setCustomers] = useState([]);
   const [settings, setSettings] = useState(null);
+  const shopName = settings?.org_name || defaultShopName || 'My Shop';
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+  const formId = useId();
+  const formTopRef = useRef(null);
+
+  function showError(message) {
+    setError(message);
+    setTimeout(() => {
+      formTopRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 0);
+  }
 
   // Line items
   const [items, setItems] = useState([
@@ -62,8 +84,11 @@ export default function DocumentCreateModal({
       qty: 1,
       unit_price: 0,
       gst_rate: 18,
+      discount_pct: 0,
+      discount_amount: 0,
       stock_qty: 0,
       line_total: 0,
+      selected: false,
     },
   ]);
 
@@ -89,36 +114,76 @@ export default function DocumentCreateModal({
 
   useEffect(() => {
     if (isOpen) {
-      setDocType(initialType);
-      setCustomerName('');
-      setCustomerId('');
-      setCustomerGstin('');
-      setBillingAddress('');
-      setShippingAddress('');
-      setSameAsBilling(true);
-      setPlaceOfSupply(settings?.org_state || defaultOrgState);
-      setTermsOption('Due on Receipt');
-      setCustomTerms('');
-      setDiscountPct(0);
-      setDocDate(getTodayString());
-      setItems([
-        {
-          product_id: '',
-          product_name: '',
-          description: '',
-          hsn_code: '',
-          unit: 'unit',
-          qty: 1,
-          unit_price: 0,
-          gst_rate: 18,
-          stock_qty: 0,
-          line_total: 0,
-        },
-      ]);
       fetchInitialData();
       setError(null);
+      setBulkDiscountPct('');
+
+      if (editingDoc) {
+        setDocType(editingDoc.doc_type || initialType);
+        setCustomerName(editingDoc.customer_name || '');
+        setCustomerId(editingDoc.customer_id || '');
+        setCustomerGstin(editingDoc.customer_gstin || '');
+        const billAddr = editingDoc.billing_address || '';
+        const shipAddr = editingDoc.shipping_address || billAddr;
+        setBillingAddress(billAddr);
+        setShippingAddress(shipAddr);
+        setSameAsBilling(billAddr === shipAddr);
+        setPlaceOfSupply(editingDoc.place_of_supply || settings?.org_state || defaultOrgState);
+        const existingTerms = editingDoc.terms || '';
+        if (['Due on Receipt', 'Net 15', 'Net 30'].includes(existingTerms)) {
+          setTermsOption(existingTerms);
+          setCustomTerms('');
+        } else if (existingTerms) {
+          setTermsOption('Custom');
+          setCustomTerms(existingTerms);
+        } else {
+          setTermsOption('Due on Receipt');
+          setCustomTerms('');
+        }
+        setDueDate(editingDoc.due_date || '');
+        setDocDate(editingDoc.doc_date || getTodayString());
+        const mappedItems = (editingDoc.items || [])
+          .filter((i) => i && (i.product_id || String(i.product_name || '').trim()))
+          .map((i) => {
+            const qty = parseFloat(i.qty) || 1;
+            const unitPrice = parseFloat(i.unit_price) || 0;
+            const discPct = parseFloat(i.discount_pct) || 0;
+            const gross = Math.round(qty * unitPrice * 100) / 100;
+            const discAmt = i.discount_amount !== undefined ? parseFloat(i.discount_amount) || 0 : Math.round(gross * (discPct / 100) * 100) / 100;
+            const lineTotal = i.line_total !== undefined ? parseFloat(i.line_total) || 0 : Math.max(0, Math.round((gross - discAmt) * 100) / 100);
+            return {
+              product_id: i.product_id || '',
+              product_name: i.product_name || '',
+              description: i.description || '',
+              hsn_code: i.hsn_code || '',
+              unit: i.unit || 'unit',
+              qty,
+              unit_price: unitPrice,
+              gst_rate: i.gst_rate !== undefined ? parseFloat(i.gst_rate) : 18,
+              discount_pct: discPct,
+              discount_amount: discAmt,
+              stock_qty: 0,
+              line_total: lineTotal,
+              selected: false,
+            };
+          });
+        setItems(ensureTrailingEmptyRow(mappedItems));
+      } else {
+        setDocType(initialType);
+        setCustomerName('');
+        setCustomerId('');
+        setCustomerGstin('');
+        setBillingAddress('');
+        setShippingAddress('');
+        setSameAsBilling(true);
+        setPlaceOfSupply(settings?.org_state || defaultOrgState);
+        setTermsOption('Due on Receipt');
+        setCustomTerms('');
+        setDocDate(getTodayString());
+        setItems([createEmptyItem()]);
+      }
     }
-  }, [isOpen, initialType, fetchInitialData, settings?.org_state]);
+  }, [isOpen, initialType, editingDoc, fetchInitialData, settings?.org_state]);
 
   // Recalculate Due Date whenever docDate or termsOption changes
   useEffect(() => {
@@ -160,13 +225,51 @@ export default function DocumentCreateModal({
     }
   }
 
+  function createEmptyItem() {
+    return {
+      product_id: '',
+      product_name: '',
+      description: '',
+      hsn_code: '',
+      unit: 'unit',
+      qty: 1,
+      unit_price: 0,
+      gst_rate: 18,
+      discount_pct: 0,
+      discount_amount: 0,
+      stock_qty: 0,
+      line_total: 0,
+      selected: false,
+    };
+  }
+
+  function isRowPopulated(item) {
+    return Boolean(item && (item.product_id || String(item.product_name || '').trim()));
+  }
+
+  function ensureTrailingEmptyRow(rows) {
+    if (rows.length === 0) return [createEmptyItem()];
+    return isRowPopulated(rows[rows.length - 1]) ? [...rows, createEmptyItem()] : rows;
+  }
+
+  function computeItemAmounts(qty, unitPrice, discPct) {
+    const gross = Math.round((parseFloat(qty) || 0) * (parseFloat(unitPrice) || 0) * 100) / 100;
+    const clampedPct = Math.min(100, Math.max(0, parseFloat(discPct) || 0));
+    const discAmt = Math.round(gross * (clampedPct / 100) * 100) / 100;
+    const net = Math.max(0, Math.round((gross - discAmt) * 100) / 100);
+    return { discount_amount: discAmt, line_total: net };
+  }
+
   function handleProductSelect(index, selectedProduct) {
     const updated = [...items];
     const qty = updated[index].qty || 1;
     const price = selectedProduct.price !== undefined ? parseFloat(selectedProduct.price) : 0;
     const gst = selectedProduct.gst_rate !== undefined ? parseFloat(selectedProduct.gst_rate) : 18;
+    const discPct = parseFloat(updated[index].discount_pct) || 0;
+    const { discount_amount, line_total } = computeItemAmounts(qty, price, discPct);
 
     updated[index] = {
+      ...updated[index],
       product_id: selectedProduct.product_id,
       product_name: selectedProduct.name,
       description: selectedProduct.description || selectedProduct.name,
@@ -175,10 +278,12 @@ export default function DocumentCreateModal({
       qty: qty,
       unit_price: price,
       gst_rate: gst,
+      discount_pct: discPct,
+      discount_amount,
       stock_qty: selectedProduct.stock_qty,
-      line_total: Math.round(qty * price * 100) / 100,
+      line_total,
     };
-    setItems(updated);
+    setItems(ensureTrailingEmptyRow(updated));
   }
 
   function handleItemChange(index, field, value) {
@@ -197,41 +302,56 @@ export default function DocumentCreateModal({
         item.unit_price = parseFloat(matched.price) || 0;
         item.gst_rate = matched.gst_rate !== undefined ? parseFloat(matched.gst_rate) : 18;
         item.stock_qty = matched.stock_qty;
-        item.line_total = Math.round((parseFloat(item.qty) || 1) * item.unit_price * 100) / 100;
+        const amounts = computeItemAmounts(item.qty || 1, item.unit_price, item.discount_pct);
+        item.discount_amount = amounts.discount_amount;
+        item.line_total = amounts.line_total;
       }
     }
 
-    if (field === 'qty' || field === 'unit_price') {
-      const qty = parseFloat(field === 'qty' ? value : item.qty) || 0;
-      const price = parseFloat(field === 'unit_price' ? value : item.unit_price) || 0;
-      item.line_total = Math.round(qty * price * 100) / 100;
+    if (field === 'qty' || field === 'unit_price' || field === 'discount_pct') {
+      const qty = field === 'qty' ? value : item.qty;
+      const price = field === 'unit_price' ? value : item.unit_price;
+      const discPct = field === 'discount_pct' ? value : item.discount_pct;
+      const amounts = computeItemAmounts(qty, price, discPct);
+      item.discount_amount = amounts.discount_amount;
+      item.line_total = amounts.line_total;
     }
 
     updated[index] = item;
-    setItems(updated);
+    setItems(ensureTrailingEmptyRow(updated));
+  }
+
+  function toggleSelectAll(checked) {
+    setItems(items.map((item) => (isRowPopulated(item) ? { ...item, selected: checked } : { ...item, selected: false })));
+  }
+
+  function toggleSelectItem(index, checked) {
+    setItems(items.map((item, idx) => (idx === index && isRowPopulated(item) ? { ...item, selected: checked } : item)));
+  }
+
+  function applyBulkDiscount() {
+    const pct = Math.min(100, Math.max(0, parseFloat(bulkDiscountPct) || 0));
+    setItems(
+      items.map((item) => {
+        if (!item.selected || !isRowPopulated(item)) return item;
+        const { discount_amount, line_total } = computeItemAmounts(item.qty, item.unit_price, pct);
+        return {
+          ...item,
+          discount_pct: pct,
+          discount_amount,
+          line_total,
+        };
+      })
+    );
   }
 
   function addItemRow() {
-    setItems([
-      ...items,
-      {
-        product_id: '',
-        product_name: '',
-        description: '',
-        hsn_code: '',
-        unit: 'unit',
-        qty: 1,
-        unit_price: 0,
-        gst_rate: 18,
-        stock_qty: 0,
-        line_total: 0,
-      },
-    ]);
+    setItems([...items, createEmptyItem()]);
   }
 
   function removeItemRow(index) {
     if (items.length <= 1) return;
-    setItems(items.filter((_, i) => i !== index));
+    setItems(ensureTrailingEmptyRow(items.filter((_, i) => i !== index)));
   }
 
   // --- GST and Financial Calculations ---
@@ -240,20 +360,30 @@ export default function DocumentCreateModal({
   const isInterState = orgState !== supplyState;
   const effectiveTaxType = isInterState ? 'INTER_STATE' : 'INTRA_STATE';
 
-  const subtotal = items.reduce((sum, item) => sum + (parseFloat(item.line_total) || 0), 0);
-  const numDiscountPct = parseFloat(discountPct) || 0;
-  const discountAmount = Math.round(subtotal * (numDiscountPct / 100) * 100) / 100;
-  const grandTotal = Math.max(0, Math.round((subtotal - discountAmount) * 100) / 100);
-  const discountFactor = Math.max(0, 1 - numDiscountPct / 100);
+  const populatedItems = items.filter(isRowPopulated);
+  const allSelected = populatedItems.length > 0 && populatedItems.every((i) => i.selected);
+  const selectedCount = populatedItems.filter((i) => i.selected).length;
 
-  // Reverse GST calculation: Selling price includes GST.
-  // Tax = Selling Price * (GST / 100)
-  // Base Price = Selling Price - Tax
+  const subtotal = items.reduce(
+    (sum, item) => sum + Math.round((parseFloat(item.qty) || 0) * (parseFloat(item.unit_price) || 0) * 100) / 100,
+    0
+  );
+  const discountAmount = Math.round(
+    items.reduce((sum, item) => sum + (parseFloat(item.discount_amount) || 0), 0) * 100
+  ) / 100;
+  const grandTotal = Math.max(
+    0,
+    Math.round(items.reduce((sum, item) => sum + (parseFloat(item.line_total) || 0), 0) * 100) / 100
+  );
+
+  // Reverse GST calculation: Net selling price includes GST.
+  // Tax = Net Selling Price * (GST / 100)
+  // Base Price = Net Selling Price - Tax
   let totalCalculatedTax = 0;
   items.forEach((item) => {
     const itemTotal = parseFloat(item.line_total) || 0;
     const itemRate = parseFloat(item.gst_rate) || 0;
-    const itemTax = itemTotal * discountFactor * (itemRate / 100);
+    const itemTax = itemTotal * (itemRate / 100);
     totalCalculatedTax += itemTax;
   });
 
@@ -265,27 +395,62 @@ export default function DocumentCreateModal({
   const igstAmount = isInterState ? roundedTaxAmount : 0;
 
   async function handleSubmit(e) {
-    e.preventDefault();
+    if (e && e.preventDefault) e.preventDefault();
     setError(null);
 
-    if (!customerName.trim()) {
-      setError('Please provide a Customer Name.');
+    if (docType !== 'MEMO' && !customerName.trim()) {
+      showError('Please provide a Customer Name.');
       return;
     }
 
-    const validItems = items.filter((i) => i.product_name && i.qty > 0);
+    const validItems = items.filter((i) => isRowPopulated(i) && (parseFloat(i.qty) || 0) > 0);
     if (validItems.length === 0) {
-      setError('Please add at least one product line item from inventory with quantity > 0.');
+      showError('Please add at least one product line item from inventory with quantity > 0.');
       return;
+    }
+
+    if (docType === 'INVOICE' || docType === 'MEMO') {
+      const requestedByProduct = new Map();
+      for (const i of validItems) {
+        if (!i.product_id || !products.some((p) => p.product_id === i.product_id)) {
+          showError(`Product "${i.product_name}" is not available in inventory. Please select an existing product.`);
+          return;
+        }
+        requestedByProduct.set(
+          i.product_id,
+          (requestedByProduct.get(i.product_id) || 0) + (parseFloat(i.qty) || 0)
+        );
+      }
+
+      const existingQtyByProduct = new Map();
+      if (editingDoc?.items) {
+        for (const oldItem of editingDoc.items) {
+          if (oldItem.product_id) {
+            existingQtyByProduct.set(
+              oldItem.product_id,
+              (existingQtyByProduct.get(oldItem.product_id) || 0) + (parseFloat(oldItem.qty) || 0)
+            );
+          }
+        }
+      }
+
+      for (const [productId, requestedQty] of requestedByProduct.entries()) {
+        const product = products.find((p) => p.product_id === productId);
+        const availableQty = (parseFloat(product?.stock_qty) || 0) + (existingQtyByProduct.get(productId) || 0);
+        if (requestedQty > availableQty) {
+          showError(`Insufficient stock for "${product.name}". Available: ${availableQty}, requested: ${requestedQty}.`);
+          return;
+        }
+      }
     }
 
     const effectiveTerms = termsOption === 'Custom' ? customTerms : termsOption;
 
     setLoading(true);
     try {
-      const res = await api.createDocument({
+      const payload = {
         doc_type: docType,
-        customer_name: customerName.trim(),
+        customer_name: customerName.trim() || 'Walk-in Customer',
         customer_id: customerId.trim(),
         customer_gstin: customerGstin.trim(),
         billing_address: billingAddress.trim(),
@@ -296,24 +461,29 @@ export default function DocumentCreateModal({
         tax_type: effectiveTaxType,
         doc_date: docDate,
         tax_pct: 0, // Individual items carry gst_rate
-        discount_pct: numDiscountPct,
-        status: docType === 'INVOICE' ? 'PENDING' : docType === 'ESTIMATE' ? 'PENDING' : 'ACTIVE',
+        discount_pct: 0, // Product-wise discounts are carried per item
+        status: editingDoc ? editingDoc.status : (docType === 'INVOICE' ? 'PENDING' : docType === 'ESTIMATE' ? 'PENDING' : 'ACTIVE'),
         items: validItems.map((i) => ({
           product_id: i.product_id,
           product_name: i.product_name,
           description: i.description,
           hsn_code: i.hsn_code,
           unit: i.unit,
-          qty: parseFloat(i.qty),
-          unit_price: parseFloat(i.unit_price),
+          qty: parseFloat(i.qty) || 0,
+          unit_price: parseFloat(i.unit_price) || 0,
           gst_rate: parseFloat(i.gst_rate) || 0,
+          discount_pct: Math.min(100, Math.max(0, parseFloat(i.discount_pct) || 0)),
         })),
-      });
+      };
+
+      const res = editingDoc?.doc_id
+        ? await api.updateDocument(editingDoc.doc_id, payload)
+        : await api.createDocument(payload);
 
       if (onSuccess) onSuccess(res.data);
       onClose();
     } catch (err) {
-      setError(err.message || 'Failed to create document.');
+      showError(err.message || (editingDoc ? 'Failed to update document.' : 'Failed to create document.'));
     } finally {
       setLoading(false);
     }
@@ -323,20 +493,34 @@ export default function DocumentCreateModal({
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title={`Create New ${docType === 'INVOICE' ? 'Invoice' : docType === 'ESTIMATE' ? 'Estimate' : 'Memo'}`}
+      title={
+        editingDoc
+          ? `Edit ${docType === 'INVOICE' ? 'Invoice' : docType === 'ESTIMATE' ? 'Estimate' : 'Cash Memo'} (${editingDoc.doc_no})`
+          : `Create New ${docType === 'INVOICE' ? 'Invoice' : docType === 'ESTIMATE' ? 'Estimate' : 'Cash Memo'}`
+      }
       size="extra-large"
       footer={
-        <>
-          <button type="button" className="btn btn-secondary" onClick={onClose} disabled={loading}>
-            Cancel
-          </button>
-          <button type="button" className="btn btn-primary" onClick={handleSubmit} disabled={loading}>
-            {loading ? 'Processing...' : `Save & Issue ${docType}`}
-          </button>
-        </>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', gap: '1rem' }}>
+          <div style={{ fontSize: '0.825rem', color: 'var(--color-danger)', fontWeight: 600, minHeight: '1em' }}>
+            {error && (
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                <AlertCircle size={15} /> {error}
+              </span>
+            )}
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexShrink: 0 }}>
+            <button type="button" className="btn btn-secondary" onClick={onClose} disabled={loading}>
+              Cancel
+            </button>
+            <button type="submit" form={formId} className="btn btn-primary" disabled={loading}>
+              {loading ? 'Processing...' : editingDoc ? 'Save Changes' : `Save & Issue ${docType === 'MEMO' ? 'CASH MEMO' : docType}`}
+            </button>
+          </div>
+        </div>
       }
     >
-      <form onSubmit={handleSubmit}>
+      <form id={formId} onSubmit={handleSubmit} noValidate>
+        <div ref={formTopRef} />
         {error && (
           <div className="banner banner-warning" style={{ marginBottom: '1rem' }}>
             <AlertCircle size={18} />
@@ -345,20 +529,51 @@ export default function DocumentCreateModal({
         )}
 
         {/* Doc Type Selector */}
-        <div style={{ display: 'flex', gap: '8px', marginBottom: '1.25rem' }}>
-          {['INVOICE', 'ESTIMATE', 'MEMO'].map((type) => (
-            <button
-              key={type}
-              type="button"
-              className={`btn ${docType === type ? 'btn-primary' : 'btn-secondary'}`}
-              onClick={() => setDocType(type)}
-              style={{ flex: 1, padding: '0.5rem' }}
-            >
-              {type}
-            </button>
-          ))}
-        </div>
+        {!editingDoc && (
+          <div style={{ display: 'flex', gap: '8px', marginBottom: '1.25rem' }}>
+            {['INVOICE', 'ESTIMATE', 'MEMO'].map((type) => (
+              <button
+                key={type}
+                type="button"
+                className={`btn ${docType === type ? 'btn-primary' : 'btn-secondary'}`}
+                onClick={() => setDocType(type)}
+                style={{ flex: 1, padding: '0.5rem' }}
+              >
+                {type === 'MEMO' ? 'CASH MEMO' : type}
+              </button>
+            ))}
+          </div>
+        )}
 
+        {docType === 'MEMO' ? (
+          <div className="card" style={{ padding: '1rem', marginBottom: '1.25rem', background: '#f8fafc' }}>
+            <div style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--color-primary)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '0.75rem' }}>
+              1. Cash Memo Details
+            </div>
+            <div className="form-grid-2">
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">Shop Name</label>
+                <input
+                  type="text"
+                  className="form-input"
+                  value={shopName}
+                  readOnly
+                  style={{ background: '#ffffff', fontWeight: 600 }}
+                />
+              </div>
+              <div className="form-group" style={{ marginBottom: 0 }}>
+                <label className="form-label">Date</label>
+                <input
+                  type="date"
+                  className="form-input"
+                  value={docDate}
+                  onChange={(e) => setDocDate(e.target.value)}
+                />
+              </div>
+            </div>
+          </div>
+        ) : (
+        <>
         {/* SECTION 1: CUSTOMER (BILLER) DETAILS */}
         <div className="card" style={{ padding: '1rem', marginBottom: '1.25rem', background: '#f8fafc' }}>
           <div style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--color-primary)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '0.75rem' }}>
@@ -507,10 +722,12 @@ export default function DocumentCreateModal({
             />
           </div>
         )}
+        </>
+        )}
 
         {/* SECTION 3: LINE ITEMS FROM INVENTORY */}
         <div style={{ marginBottom: '1.5rem' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.6rem', flexWrap: 'wrap', gap: '0.75rem' }}>
             <div>
               <span style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--color-primary)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
                 2. Items From Inventory
@@ -519,34 +736,77 @@ export default function DocumentCreateModal({
                 (Product Name, Description & HSN are read-only from inventory)
               </span>
             </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', background: '#f8fafc', padding: '6px 10px', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-light)' }}>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.8rem', fontWeight: 600, cursor: 'pointer', margin: 0 }}>
+                <input
+                  type="checkbox"
+                  checked={allSelected}
+                  onChange={(e) => toggleSelectAll(e.target.checked)}
+                />
+                Select All
+              </label>
+              <input
+                type="number"
+                min="0"
+                max="100"
+                step="0.01"
+                placeholder="Disc %"
+                aria-label="Bulk discount percentage"
+                className="form-input no-spinner"
+                style={{ width: '82px', padding: '4px 8px', fontSize: '0.8rem', height: '30px' }}
+                value={bulkDiscountPct}
+                onChange={(e) => setBulkDiscountPct(e.target.value)}
+              />
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={applyBulkDiscount}
+                disabled={selectedCount === 0}
+                title={selectedCount === 0 ? 'Select products to apply discount' : `Apply discount to ${selectedCount} selected product(s)`}
+              >
+                Apply ({selectedCount})
+              </button>
+            </div>
           </div>
 
           <div className="table-container" style={{ border: '1px solid var(--border-light)' }}>
             <table className="invoice-items-table">
               <colgroup>
-                <col style={{ width: isInterState ? '25%' : '21%' }} />
-                <col style={{ width: '9%' }} />
-                <col style={{ width: '7%' }} />
-                <col style={{ width: '10%' }} />
-                <col style={{ width: '7%' }} />
-                <col style={{ width: '12%' }} />
+                <col style={{ width: '3.5%' }} />
+                <col style={{ width: isInterState ? '21.5%' : '18.5%' }} />
+                <col style={{ width: '9.5%' }} />
+                <col style={{ width: '6%' }} />
+                <col style={{ width: '8.5%' }} />
+                <col style={{ width: '7.5%' }} />
+                <col style={{ width: '6%' }} />
+                <col style={{ width: '9.5%' }} />
                 {isInterState ? (
-                  <col style={{ width: '13%' }} />
+                  <col style={{ width: '11%' }} />
                 ) : (
                   <>
-                    <col style={{ width: '10%' }} />
-                    <col style={{ width: '10%' }} />
+                    <col style={{ width: '8%' }} />
+                    <col style={{ width: '8%' }} />
                   </>
                 )}
-                <col style={{ width: '13%' }} />
-                <col style={{ width: '4%' }} />
+                <col style={{ width: '11.5%' }} />
+                <col style={{ width: '4.5%' }} />
               </colgroup>
               <thead>
                 <tr>
+                  <th style={{ textAlign: 'center' }}>
+                    <input
+                      type="checkbox"
+                      aria-label="Select all items"
+                      checked={allSelected}
+                      onChange={(e) => toggleSelectAll(e.target.checked)}
+                    />
+                  </th>
                   <th>Item & Description</th>
                   <th style={{ textAlign: 'center' }}>HSN</th>
                   <th style={{ textAlign: 'center' }}>Qty</th>
                   <th style={{ textAlign: 'right' }}>Price (₹)</th>
+                  <th style={{ textAlign: 'center' }}>Disc (%)</th>
                   <th style={{ textAlign: 'center' }}>GST</th>
                   <th style={{ textAlign: 'right' }}>Base (₹)</th>
                   {isInterState ? (
@@ -574,6 +834,15 @@ export default function DocumentCreateModal({
 
                   return (
                     <tr key={idx}>
+                      <td style={{ textAlign: 'center', paddingTop: '21px' }}>
+                        <input
+                          type="checkbox"
+                          aria-label={`Select item ${idx + 1}`}
+                          checked={Boolean(item.selected)}
+                          disabled={!isRowPopulated(item)}
+                          onChange={(e) => toggleSelectItem(idx, e.target.checked)}
+                        />
+                      </td>
                       <td>
                         <Autocomplete
                           items={products}
@@ -589,7 +858,12 @@ export default function DocumentCreateModal({
                             {item.description}
                           </div>
                         )}
-                        {docType === 'INVOICE' && item.product_id && (
+                        {(docType === 'INVOICE' || docType === 'MEMO') && !item.product_id && item.product_name.trim() && (
+                          <div style={{ fontSize: '0.7rem', marginTop: '3px', color: 'var(--color-danger)', fontWeight: 600 }}>
+                            Not in inventory — select an existing product
+                          </div>
+                        )}
+                        {(docType === 'INVOICE' || docType === 'MEMO') && item.product_id && (
                           <div style={{ fontSize: '0.7rem', marginTop: '3px', color: item.qty > item.stock_qty ? 'var(--color-danger)' : 'var(--text-muted)' }}>
                             Stock: <strong>{item.stock_qty}</strong> {item.unit || 'units'}
                             {item.qty > item.stock_qty && ' (Exceeds available stock)'}
@@ -610,8 +884,8 @@ export default function DocumentCreateModal({
                         <input
                           type="number"
                           min="1"
-                          step="any"
-                          required
+                          step={docType === 'MEMO' ? '1' : 'any'}
+                          required={isRowPopulated(item)}
                           className="invoice-item-field qty-field no-spinner"
                           value={item.qty}
                           onChange={(e) => handleItemChange(idx, 'qty', e.target.value)}
@@ -623,11 +897,24 @@ export default function DocumentCreateModal({
                           type="number"
                           min="0"
                           step="0.01"
-                          required
+                          required={isRowPopulated(item)}
                           className="invoice-item-field rate-field no-spinner"
                           value={item.unit_price}
                           onChange={(e) => handleItemChange(idx, 'unit_price', e.target.value)}
                           placeholder="0.00"
+                        />
+                      </td>
+                      <td>
+                        <input
+                          type="number"
+                          min="0"
+                          max="100"
+                          step="0.01"
+                          className="invoice-item-field qty-field no-spinner"
+                          value={item.discount_pct}
+                          onChange={(e) => handleItemChange(idx, 'discount_pct', e.target.value)}
+                          placeholder="0"
+                          aria-label={`Discount percentage for item ${idx + 1}`}
                         />
                       </td>
                       <td>
@@ -665,7 +952,12 @@ export default function DocumentCreateModal({
                       )}
                       <td>
                         <div className="invoice-item-amount">
-                          {formatCurrency(item.line_total || 0)}
+                          <span>{formatCurrency(item.line_total || 0)}</span>
+                          {(parseFloat(item.discount_amount) || 0) > 0 && (
+                            <span style={{ fontSize: '0.7rem', color: 'var(--color-success)', fontWeight: 600, lineHeight: 1.1 }}>
+                              -{formatCurrency(item.discount_amount)} ({parseFloat(item.discount_pct) || 0}%)
+                            </span>
+                          )}
                         </div>
                       </td>
                       <td style={{ textAlign: 'center' }}>
@@ -699,17 +991,12 @@ export default function DocumentCreateModal({
         {/* SECTION 4: GST SUMMARY & TOTALS */}
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.5rem', background: '#f8fafc', padding: '1.25rem', borderRadius: 'var(--radius-lg)', border: '1px solid var(--border-light)' }}>
           <div>
-            <div className="form-group" style={{ marginBottom: 0 }}>
-              <label className="form-label">Discount (%)</label>
-              <input
-                type="number"
-                min="0"
-                max="100"
-                className="form-input"
-                value={discountPct}
-                onChange={(e) => setDiscountPct(e.target.value)}
-              />
+            <div style={{ fontSize: '0.825rem', fontWeight: 600, color: '#334155' }}>
+              Product-wise Discounting
             </div>
+            <p style={{ fontSize: '0.775rem', color: 'var(--text-muted)', marginTop: '2px', marginBottom: 0 }}>
+              Set individual discounts per row or use Select All above to apply a discount to multiple items.
+            </p>
             <div style={{ marginTop: '0.85rem', fontSize: '0.8rem', color: '#64748b' }}>
               <strong>Tax Mode:</strong> {isInterState ? 'Inter-State (IGST)' : 'Intra-State (CGST + SGST)'}
               <div style={{ marginTop: '2px' }}>
@@ -724,9 +1011,9 @@ export default function DocumentCreateModal({
               <span style={{ fontWeight: 600 }}>{formatCurrency(basePriceSubtotal)}</span>
             </div>
 
-            {numDiscountPct > 0 && (
+            {discountAmount > 0 && (
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.875rem', color: 'var(--color-success)' }}>
-                <span>Discount ({numDiscountPct}%):</span>
+                <span>Total Discount:</span>
                 <span>-{formatCurrency(discountAmount)}</span>
               </div>
             )}

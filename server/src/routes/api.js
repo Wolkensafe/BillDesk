@@ -67,6 +67,7 @@ router.put('/customers/:id', requirePermission('invoices', 'edit'), customerCont
 router.get('/documents', requirePermission('invoices', 'view'), documentController.getDocuments);
 router.get('/documents/:id', requirePermission('invoices', 'view'), documentController.getDocument);
 router.post('/documents', requirePermission('invoices', 'create'), documentController.createDocument);
+router.put('/documents/:id', requirePermission('invoices', 'edit'), documentController.updateDocument);
 router.patch('/documents/:id/status', requirePermission('invoices', 'mark_paid'), documentController.updateStatus);
 router.post('/documents/:id/convert', requirePermission('estimates', 'convert_to_invoice'), documentController.convertEstimate);
 

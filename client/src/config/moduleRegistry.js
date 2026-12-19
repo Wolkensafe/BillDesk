@@ -44,13 +44,13 @@ export const MODULE_REGISTRY = {
   },
   memos: {
     key: 'memos',
-    label: 'Memos',
-    sidebarItem: 'Memos',
+    label: 'Cash Memos',
+    sidebarItem: 'Cash Memos',
     actions: [
-      { key: 'view', label: 'View Memos' },
-      { key: 'create', label: 'Create Memo' },
-      { key: 'edit', label: 'Edit Memo' },
-      { key: 'delete', label: 'Delete Memo' },
+      { key: 'view', label: 'View Cash Memos' },
+      { key: 'create', label: 'Create Cash Memo' },
+      { key: 'edit', label: 'Edit Cash Memo' },
+      { key: 'delete', label: 'Delete Cash Memo' },
     ],
   },
   inventory: {

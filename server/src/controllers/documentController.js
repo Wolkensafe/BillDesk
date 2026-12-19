@@ -2,8 +2,9 @@ const documentService = require('../services/documentService');
 
 async function getDocuments(req, res, next) {
   try {
-    const { type } = req.query;
-    const documents = await documentService.getAllDocuments(type);
+    const { type, includeItems } = req.query;
+    const shouldIncludeItems = includeItems === 'true' || includeItems === '1';
+    const documents = await documentService.getAllDocuments(type, { includeItems: shouldIncludeItems });
     res.json({ success: true, count: documents.length, data: documents });
   } catch (err) {
     next(err);
@@ -26,6 +27,15 @@ async function createDocument(req, res, next) {
   try {
     const document = await documentService.createDocument(req.body);
     res.status(201).json({ success: true, data: document });
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function updateDocument(req, res, next) {
+  try {
+    const document = await documentService.updateDocument(req.params.id, req.body);
+    res.json({ success: true, data: document });
   } catch (err) {
     next(err);
   }
@@ -57,6 +67,7 @@ module.exports = {
   getDocuments,
   getDocument,
   createDocument,
+  updateDocument,
   updateStatus,
   convertEstimate,
 };

@@ -72,9 +72,11 @@ CREATE TABLE IF NOT EXISTS document_items (
   qty          REAL NOT NULL DEFAULT 0,
   unit_price   REAL NOT NULL DEFAULT 0,
   line_total   REAL NOT NULL DEFAULT 0,
-  description  TEXT DEFAULT '',
-  hsn_code     TEXT DEFAULT '',
-  gst_rate     REAL NOT NULL DEFAULT 0
+  description     TEXT DEFAULT '',
+  hsn_code        TEXT DEFAULT '',
+  gst_rate        REAL NOT NULL DEFAULT 0,
+  discount_pct    REAL NOT NULL DEFAULT 0,
+  discount_amount REAL NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS stock_movements (

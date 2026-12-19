@@ -6,6 +6,7 @@ import {
   CheckCircle,
   AlertCircle,
   XCircle,
+  Edit2,
 } from 'lucide-react';
 import { api } from '../../api';
 import { formatCurrency, numberToWordsINR } from '../../utils/formatters';
@@ -13,7 +14,9 @@ import { formatCurrency, numberToWordsINR } from '../../utils/formatters';
 export default function DocumentViewPage({
   documentId,
   onBack,
+  onEditDoc,
   onDocUpdated,
+  refreshTrigger = 0,
   canDo = () => true,
 }) {
   const [doc, setDoc] = useState(null);
@@ -26,7 +29,7 @@ export default function DocumentViewPage({
     if (documentId) {
       loadDocumentAndSettings();
     }
-  }, [documentId]);
+  }, [documentId, refreshTrigger]);
 
   async function loadDocumentAndSettings() {
     setLoading(true);
@@ -145,6 +148,12 @@ export default function DocumentViewPage({
 
   const isInvoice = doc.doc_type === 'INVOICE';
   const isEstimate = doc.doc_type === 'ESTIMATE';
+  const isMemo = doc.doc_type === 'MEMO';
+  const memoBillNumber = String(doc.doc_no || '').replace(/^MEMO-/i, '');
+  const displayDocNo = isMemo ? `Cash Memo ${memoBillNumber}` : doc.doc_no;
+  const validItems = (doc.items || []).filter(
+    (i) => i && (i.product_id || String(i.product_name || '').trim()) && (parseFloat(i.qty) || 0) > 0
+  );
 
   // Organization settings & fallback placeholders
   // Priority: 1. settings from DB (if customized), 2. current logged-in org from localStorage, 3. settings defaults
@@ -227,9 +236,9 @@ export default function DocumentViewPage({
           </button>
           <div>
             <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)', textTransform: 'uppercase', fontWeight: 700 }}>
-              Viewing {doc.doc_type}
+              Viewing {isMemo ? 'CASH MEMO' : doc.doc_type}
             </span>
-            <div style={{ fontSize: '1.25rem', fontWeight: 800 }}>{doc.doc_no}</div>
+            <div style={{ fontSize: '1.25rem', fontWeight: 800 }}>{displayDocNo}</div>
           </div>
         </div>
 
@@ -245,6 +254,18 @@ export default function DocumentViewPage({
             </button>
           )}
 
+          {(isInvoice || isMemo) && doc.status !== 'CANCELLED' && canDo(isMemo ? 'memos' : 'invoices', 'edit') && onEditDoc && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => onEditDoc(doc)}
+              disabled={actionLoading}
+              title={`Edit ${isMemo ? 'cash memo' : 'invoice'}`}
+            >
+              <Edit2 size={16} /> Edit {isMemo ? 'Cash Memo' : 'Invoice'}
+            </button>
+          )}
+
           {isInvoice && doc.status !== 'CANCELLED' && canDo('invoices', 'mark_paid') && (
             <button
               type="button"
@@ -257,15 +278,15 @@ export default function DocumentViewPage({
             </button>
           )}
 
-          {isInvoice && doc.status !== 'CANCELLED' && canDo('invoices', 'edit') && (
+          {(isInvoice || isMemo) && doc.status !== 'CANCELLED' && canDo(isMemo ? 'memos' : 'invoices', 'edit') && (
             <button
               type="button"
               className="btn btn-danger"
               onClick={handleCancelInvoice}
               disabled={actionLoading}
-              title="Cancel invoice and restore stock"
+              title={`Cancel ${isMemo ? 'cash memo' : 'invoice'} and restore stock`}
             >
-              <XCircle size={16} /> Cancel Invoice
+              <XCircle size={16} /> Cancel {isMemo ? 'Cash Memo' : 'Invoice'}
             </button>
           )}
 
@@ -282,12 +303,87 @@ export default function DocumentViewPage({
             style={{ backgroundColor: brandColor }}
             id="print-invoice-btn"
           >
-            <Printer size={16} /> Download PDF / Print
+            <Printer size={16} /> {isMemo ? 'Print Receipt / PDF' : 'Download PDF / Print'}
           </button>
         </div>
       </div>
 
-      {/* Clean Printable Invoice Document — Matching Reference Design */}
+      {isMemo ? (
+        <div className="thermal-receipt-sheet">
+          <div className="thermal-receipt-header">
+            <div className="thermal-shop-name">{orgName}</div>
+            <div className="thermal-doc-label">CASH MEMO</div>
+          </div>
+
+          <div className="thermal-meta">
+            <div><strong>{displayDocNo}</strong></div>
+            <div><span>Date:</span> <strong>{doc.doc_date}</strong></div>
+          </div>
+
+          <div className="thermal-divider" />
+
+          <table className="thermal-items-table">
+            <colgroup>
+              <col style={{ width: '30%' }} />
+              <col style={{ width: '12%' }} />
+              <col style={{ width: '20%' }} />
+              <col style={{ width: '18%' }} />
+              <col style={{ width: '20%' }} />
+            </colgroup>
+            <thead>
+              <tr>
+                <th style={{ textAlign: 'left' }}>Item</th>
+                <th style={{ textAlign: 'center' }}>Qty</th>
+                <th style={{ textAlign: 'right' }}>Base</th>
+                <th style={{ textAlign: 'right' }}>Tax</th>
+                <th style={{ textAlign: 'right' }}>Total</th>
+              </tr>
+            </thead>
+            <tbody>
+              {validItems.length > 0 ? (
+                validItems.map((item, idx) => {
+                  const lineTotal = item.line_total || (item.qty * item.unit_price) || 0;
+                  const itemGst = item.gst_rate !== undefined ? item.gst_rate : (doc.tax_pct || 0);
+                  const itemTax = Math.round(lineTotal * (itemGst / 100) * 100) / 100;
+                  const itemBase = Math.round((lineTotal - itemTax) * 100) / 100;
+                  return (
+                    <tr key={item.id || idx}>
+                      <td style={{ fontWeight: 600, wordBreak: 'break-word' }}>{item.product_name}</td>
+                      <td style={{ textAlign: 'center' }}>{item.qty}</td>
+                      <td style={{ textAlign: 'right' }}>{formatCurrency(itemBase)}</td>
+                      <td style={{ textAlign: 'right' }}>{formatCurrency(itemTax)}</td>
+                      <td style={{ textAlign: 'right', fontWeight: 700 }}>{formatCurrency(lineTotal)}</td>
+                    </tr>
+                  );
+                })
+              ) : (
+                <tr>
+                  <td colSpan="5" style={{ textAlign: 'center', padding: '12px 0' }}>No items</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+
+          <div className="thermal-divider" />
+
+          <div className="thermal-totals">
+            <div className="thermal-total-row">
+              <span>Base Price</span>
+              <span>{formatCurrency(baseSubtotal)}</span>
+            </div>
+            <div className="thermal-total-row">
+              <span>Total Tax</span>
+              <span>{formatCurrency(totalTax)}</span>
+            </div>
+            <div className="thermal-divider" />
+            <div className="thermal-total-row thermal-grand-total">
+              <span>Total</span>
+              <span>{formatCurrency(doc.total)}</span>
+            </div>
+          </div>
+        </div>
+      ) : (
+      /* Clean Printable Invoice Document — Matching Reference Design */
       <div className="printable-sheet-wrapper">
         <div className="ref-invoice-sheet" id="printable-invoice">
           {doc.status === 'CANCELLED' && (
@@ -387,11 +483,12 @@ export default function DocumentViewPage({
                 <tr>
                   <th style={{ width: '4%', textAlign: 'center' }}>#</th>
                   <th style={{ width: isInterState ? '26%' : '22%' }}>Item & Description</th>
-                  <th style={{ width: '9%', textAlign: 'center' }}>HSN</th>
+                  <th style={{ width: '8%', textAlign: 'center' }}>HSN</th>
                   <th style={{ width: '6%', textAlign: 'center' }}>Qty</th>
                   <th style={{ width: '10%', textAlign: 'right' }}>Price</th>
+                  <th style={{ width: '7%', textAlign: 'center' }}>Disc</th>
                   <th style={{ width: '6%', textAlign: 'center' }}>GST</th>
-                  <th style={{ width: '12%', textAlign: 'right' }}>Base Price</th>
+                  <th style={{ width: '11%', textAlign: 'right' }}>Base Price</th>
                   {isInterState ? (
                     <th style={{ width: '13%', textAlign: 'right' }}>IGST</th>
                   ) : (
@@ -404,8 +501,10 @@ export default function DocumentViewPage({
                 </tr>
               </thead>
               <tbody>
-                {doc.items && doc.items.length > 0 ? (
-                  doc.items.map((item, idx) => {
+                {doc.items && doc.items.filter((i) => i && (i.product_id || String(i.product_name || '').trim()) && (parseFloat(i.qty) || 0) > 0).length > 0 ? (
+                  doc.items
+                    .filter((i) => i && (i.product_id || String(i.product_name || '').trim()) && (parseFloat(i.qty) || 0) > 0)
+                    .map((item, idx) => {
                     const lineTotal = item.line_total || (item.qty * item.unit_price) || 0;
                     const itemGst = item.gst_rate !== undefined ? item.gst_rate : (doc.tax_pct || 18);
                     const itemTax = lineTotal * (itemGst / 100);
@@ -432,6 +531,9 @@ export default function DocumentViewPage({
                         </td>
                         <td style={{ textAlign: 'right', fontSize: '0.88rem', color: '#334155' }}>
                           {formatCurrency(item.unit_price)}
+                        </td>
+                        <td style={{ textAlign: 'center', fontSize: '0.85rem', fontWeight: item.discount_pct > 0 ? 600 : 400, color: item.discount_pct > 0 ? '#15803d' : '#94a3b8' }}>
+                          {item.discount_pct > 0 ? `${item.discount_pct}%` : '—'}
                         </td>
                         <td style={{ textAlign: 'center', fontSize: '0.85rem', fontWeight: 600, color: '#475569' }}>
                           {itemGst}%
@@ -464,7 +566,7 @@ export default function DocumentViewPage({
                   })
                 ) : (
                   <tr>
-                    <td colSpan={isInterState ? 8 : 9} style={{ textAlign: 'center', padding: '2rem', color: '#94a3b8' }}>
+                    <td colSpan={isInterState ? 9 : 10} style={{ textAlign: 'center', padding: '2rem', color: '#94a3b8' }}>
                       No items recorded.
                     </td>
                   </tr>
@@ -494,7 +596,7 @@ export default function DocumentViewPage({
 
               {discountAmount > 0 && (
                 <div className="ref-summary-row discount">
-                  <span>Discount ({doc.discount_pct}%)</span>
+                  <span>{doc.discount_pct > 0 ? `Discount (${doc.discount_pct}%)` : 'Total Discount'}</span>
                   <span>-{formatCurrency(discountAmount)}</span>
                 </div>
               )}
@@ -530,6 +632,7 @@ export default function DocumentViewPage({
           </div>
         </div>
       </div>
+      )}
     </div>
   );
 }

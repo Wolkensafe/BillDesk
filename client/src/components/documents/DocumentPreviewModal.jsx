@@ -216,11 +216,12 @@ export default function DocumentPreviewModal({
               <thead>
                 <tr>
                   <th style={{ width: '10%' }}>Product ID</th>
-                  <th style={{ width: '24%' }}>Description</th>
+                  <th style={{ width: '19%' }}>Description</th>
                   <th style={{ width: '6%', textAlign: 'center' }}>Qty</th>
                   <th style={{ width: '10%', textAlign: 'right' }}>Price</th>
+                  <th style={{ width: '7%', textAlign: 'center' }}>Disc</th>
                   <th style={{ width: '6%', textAlign: 'center' }}>GST</th>
-                  <th style={{ width: '12%', textAlign: 'right' }}>Base Price</th>
+                  <th style={{ width: '10%', textAlign: 'right' }}>Base Price</th>
                   {doc.tax_type === 'INTER_STATE' || doc.igst > 0 ? (
                     <th style={{ width: '14%', textAlign: 'right' }}>IGST</th>
                   ) : (
@@ -233,8 +234,10 @@ export default function DocumentPreviewModal({
                 </tr>
               </thead>
               <tbody>
-                {doc.items && doc.items.length > 0 ? (
-                  doc.items.map((item, idx) => {
+                {doc.items && doc.items.filter((i) => i && (i.product_id || String(i.product_name || '').trim()) && (parseFloat(i.qty) || 0) > 0).length > 0 ? (
+                  doc.items
+                    .filter((i) => i && (i.product_id || String(i.product_name || '').trim()) && (parseFloat(i.qty) || 0) > 0)
+                    .map((item, idx) => {
                     const lineTotal = item.line_total || (item.qty * item.unit_price) || 0;
                     const itemGst = item.gst_rate !== undefined ? item.gst_rate : (doc.tax_pct || 18);
                     const itemTax = lineTotal * (itemGst / 100);
@@ -251,6 +254,9 @@ export default function DocumentPreviewModal({
                         <td style={{ fontWeight: 600 }}>{item.product_name}</td>
                         <td style={{ textAlign: 'center' }}>{item.qty}</td>
                         <td style={{ textAlign: 'right' }}>{formatCurrency(item.unit_price)}</td>
+                        <td style={{ textAlign: 'center', color: item.discount_pct > 0 ? 'var(--color-success)' : 'var(--text-muted)', fontWeight: item.discount_pct > 0 ? 600 : 400 }}>
+                          {item.discount_pct > 0 ? `${item.discount_pct}%` : '—'}
+                        </td>
                         <td style={{ textAlign: 'center' }}>{itemGst}%</td>
                         <td style={{ textAlign: 'right', fontWeight: 600 }}>{formatCurrency(itemBase)}</td>
                         {isInterState ? (
@@ -276,7 +282,7 @@ export default function DocumentPreviewModal({
                   })
                 ) : (
                   <tr>
-                    <td colSpan={doc.tax_type === 'INTER_STATE' || doc.igst > 0 ? 7 : 8} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '2rem' }}>
+                    <td colSpan={doc.tax_type === 'INTER_STATE' || doc.igst > 0 ? 8 : 9} style={{ textAlign: 'center', color: 'var(--text-muted)', padding: '2rem' }}>
                       No items recorded.
                     </td>
                   </tr>
@@ -292,9 +298,9 @@ export default function DocumentPreviewModal({
                 <span style={{ color: 'var(--text-secondary)' }}>Total Base Price:</span>
                 <span style={{ fontWeight: 600 }}>{formatCurrency(doc.taxable_amount || ((doc.total || doc.subtotal || 0) - (doc.tax_amount || 0)))}</span>
               </div>
-              {doc.discount_pct > 0 && (
+              {(doc.discount_amount > 0 || doc.discount_pct > 0) && (
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.9rem', color: 'var(--color-success)' }}>
-                  <span>Discount ({doc.discount_pct}%):</span>
+                  <span>{doc.discount_pct > 0 ? `Discount (${doc.discount_pct}%):` : 'Total Discount:'}</span>
                   <span>-{formatCurrency(doc.discount_amount || 0)}</span>
                 </div>
               )}

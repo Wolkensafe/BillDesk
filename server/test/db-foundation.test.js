@@ -46,13 +46,13 @@ async function run() {
     const { db, cleanup } = createTempOrgDb('org_idempotent');
     try {
       const initialVersion = db.pragma('user_version', { simple: true });
-      assert.strictEqual(initialVersion, 1);
+      assert.strictEqual(initialVersion, 2);
 
       // Second migration pass
       const secondRun = migrateOrgDb(db);
       assert.strictEqual(secondRun.applied.length, 0);
-      assert.strictEqual(secondRun.initialVersion, 1);
-      assert.strictEqual(secondRun.finalVersion, 1);
+      assert.strictEqual(secondRun.initialVersion, 2);
+      assert.strictEqual(secondRun.finalVersion, 2);
 
       // Verify tables still intact
       const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map((t) => t.name);
@@ -73,11 +73,11 @@ async function run() {
   });
 
   // ── 2. user_version is correct ──────────────────────────────
-  await test('PRAGMA user_version is correct after migration (equals 1 for org, 2 for system)', async () => {
+  await test('PRAGMA user_version is correct after migration (equals 2 for org, 2 for system)', async () => {
     const { db, cleanup } = createTempOrgDb('org_version_test');
     try {
       const v = db.pragma('user_version', { simple: true });
-      assert.strictEqual(v, 1, `Expected user_version 1, got ${v}`);
+      assert.strictEqual(v, 2, `Expected user_version 2, got ${v}`);
     } finally {
       cleanup();
     }

@@ -81,9 +81,25 @@ async function searchProducts(query) {
   return (data || []).map(formatProduct);
 }
 
+async function generateProductId(orgId) {
+  const { data } = await getClient()
+    .from('products')
+    .select('product_id')
+    .eq('org_id', orgId);
+  let maxNum = 0;
+  for (const row of data || []) {
+    const m = /^PRD-?(\d+)$/i.exec(String(row.product_id || '').trim());
+    if (m) {
+      const n = parseInt(m[1], 10);
+      if (n > maxNum) maxNum = n;
+    }
+  }
+  return `PRD-${String(maxNum + 1).padStart(4, '0')}`;
+}
+
 async function createProduct(data) {
   const orgId = getCurrentOrgId();
-  const productId = data.product_id?.trim() || undefined;
+  const productId = data.product_id?.trim() || (await generateProductId(orgId));
   const newProduct = {
     org_id: orgId,
     product_id: productId,

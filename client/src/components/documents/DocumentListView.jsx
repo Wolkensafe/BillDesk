@@ -1,18 +1,21 @@
 import React, { useState, useEffect } from 'react';
-import { Plus, Search, Eye, ArrowRightCircle, CheckCircle, FileText, Download } from 'lucide-react';
+import { Plus, Search, Eye, ArrowRightCircle, CheckCircle, FileText, Download, Edit2 } from 'lucide-react';
 import { api } from '../../api';
 import { formatCurrency } from '../../utils/formatters';
+import BulkExportModal from './BulkExportModal';
 
 export default function DocumentListView({
   docType = 'INVOICE',
   onOpenCreate,
   onViewDoc,
+  onEditDoc,
   refreshTrigger,
   canDo = () => true,
 }) {
   const [documents, setDocuments] = useState([]);
   const [loading, setLoading] = useState(false);
   const [search, setSearch] = useState('');
+  const [isExportOpen, setIsExportOpen] = useState(false);
   const [statusFilter, setStatusFilter] = useState('ALL');
 
   const modKey = docType === 'INVOICE' ? 'invoices' : docType === 'ESTIMATE' ? 'estimates' : 'memos';
@@ -63,7 +66,7 @@ export default function DocumentListView({
       ? 'Invoices'
       : docType === 'ESTIMATE'
       ? 'Estimates / Quotations'
-      : 'Delivery Memos';
+      : 'Cash Memos';
 
   const statuses =
     docType === 'INVOICE'
@@ -83,18 +86,29 @@ export default function DocumentListView({
               ? 'Issue bills, deduct stock, and track payment receipts.'
               : docType === 'ESTIMATE'
               ? 'Send quotes to clients with 1-click conversion to stock-deducting invoices.'
-              : 'Create internal transit notes and customer goods memos.'}
+              : 'Issue small thermal cash memo bills linked with inventory (not counted as tax invoices).'}
           </p>
         </div>
 
-        {canDo(modKey, 'create') && (
+        <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap' }}>
           <button
-            className="btn btn-primary"
-            onClick={() => onOpenCreate(docType)}
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => setIsExportOpen(true)}
+            title={`Export all ${title.toLowerCase()} to Excel or PDF`}
           >
-            <Plus size={16} /> New {docType === 'INVOICE' ? 'Invoice' : docType === 'ESTIMATE' ? 'Estimate' : 'Memo'}
+            <Download size={16} /> Export All
           </button>
-        )}
+
+          {canDo(modKey, 'create') && (
+            <button
+              className="btn btn-primary"
+              onClick={() => onOpenCreate(docType)}
+            >
+              <Plus size={16} /> New {docType === 'INVOICE' ? 'Invoice' : docType === 'ESTIMATE' ? 'Estimate' : 'Cash Memo'}
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Filter and Search Bar */}
@@ -191,6 +205,16 @@ export default function DocumentListView({
                         <Eye size={14} /> View
                       </button>
 
+                      {(docType === 'INVOICE' || docType === 'MEMO') && item.status !== 'CANCELLED' && canDo(modKey, 'edit') && onEditDoc && (
+                        <button
+                          className="btn btn-secondary btn-sm"
+                          onClick={() => onEditDoc(item.doc_id)}
+                          title={`Edit ${docType === 'MEMO' ? 'Cash Memo' : 'Invoice'}`}
+                        >
+                          <Edit2 size={14} /> Edit
+                        </button>
+                      )}
+
                       {docType === 'ESTIMATE' && item.status !== 'CONVERTED' && canDo('estimates', 'convert_to_invoice') && (
                         <button
                           className="btn btn-success btn-sm"
@@ -208,6 +232,12 @@ export default function DocumentListView({
           </tbody>
         </table>
       </div>
+
+      <BulkExportModal
+        isOpen={isExportOpen}
+        onClose={() => setIsExportOpen(false)}
+        docType={docType}
+      />
     </div>
   );
 }

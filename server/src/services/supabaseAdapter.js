@@ -77,6 +77,8 @@ const TAB_SCHEMAS = {
     'description',
     'hsn_code',
     'gst_rate',
+    'discount_pct',
+    'discount_amount',
   ],
   stock_movements: ['id', 'product_id', 'doc_id', 'qty_change', 'reason', 'created_at'],
   sequences: ['doc_type', 'next_no'],

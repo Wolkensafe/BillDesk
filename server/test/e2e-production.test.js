@@ -247,7 +247,24 @@ async function runTests() {
     assert.strictEqual(prodRes.status, 201, `Product create failed: ${JSON.stringify(prodRes.body)}`);
     const product = prodRes.body.data;
     assert.strictEqual(product.stock_qty, 10);
-    console.log('  ✅ Product created and persisted in tenant SQLite DB');
+
+    // Auto-generated product_id when left blank
+    const autoProdRes = await makeRequest(
+      baseUrl,
+      '/api/products',
+      'POST',
+      {
+        name: 'Auto ID Item',
+        unit: 'pcs',
+        price: 250,
+        gst_rate: 18,
+        stock_qty: 5,
+      },
+      ownerHeaders
+    );
+    assert.strictEqual(autoProdRes.status, 201, `Auto product create failed: ${JSON.stringify(autoProdRes.body)}`);
+    assert(/^PRD-\d{4,}$/.test(autoProdRes.body.data.product_id), 'Blank product_id must auto-generate PRD-XXXX');
+    console.log('  ✅ Product created (explicit & auto-generated ID) and persisted in tenant SQLite DB');
 
     // ------------------------------------------------------------------
     // 7. Intra-State & Inter-State GST Invoices + Stock Deduction
@@ -293,7 +310,65 @@ async function runTests() {
     );
     assert.strictEqual(markPaidRes.status, 200);
     assert.strictEqual(markPaidRes.body.data.status, 'PAID');
-    console.log('  ✅ Intra-state (CGST+SGST), Inter-state (IGST) invoices, and status update passed');
+
+    // Product-wise discounting (10% on item 1, 25% on item 2)
+    const discInvRes = await makeRequest(
+      baseUrl,
+      '/api/documents',
+      'POST',
+      {
+        doc_type: 'INVOICE',
+        customer_name: 'Discount Client',
+        place_of_supply: 'Delhi',
+        discount_pct: 0,
+        items: [
+          { product_id: product.product_id, product_name: product.name, unit_price: 1000, gst_rate: 18, qty: 1, discount_pct: 10 },
+          { product_id: autoProdRes.body.data.product_id, product_name: 'Auto ID Item', unit_price: 400, gst_rate: 18, qty: 1, discount_pct: 25 },
+        ],
+      },
+      ownerHeaders
+    );
+    assert.strictEqual(discInvRes.status, 201, `Product-wise discount invoice failed: ${JSON.stringify(discInvRes.body)}`);
+    assert.strictEqual(discInvRes.body.data.subtotal, 1400);
+    assert.strictEqual(discInvRes.body.data.discount_amount, 200);
+    assert.strictEqual(discInvRes.body.data.total, 1200);
+    const fetchedDiscInv = await makeRequest(baseUrl, `/api/documents/${discInvRes.body.data.doc_id}`, 'GET', null, ownerHeaders);
+    assert.strictEqual(fetchedDiscInv.status, 200);
+    assert.strictEqual(fetchedDiscInv.body.data.discount_amount, 200);
+    assert.strictEqual(fetchedDiscInv.body.data.items[0].discount_pct, 10);
+    assert.strictEqual(fetchedDiscInv.body.data.items[0].discount_amount, 100);
+    assert.strictEqual(fetchedDiscInv.body.data.items[1].discount_pct, 25);
+    assert.strictEqual(fetchedDiscInv.body.data.items[1].discount_amount, 100);
+
+    // Edit invoice via PUT /api/documents/:id
+    const editedInvRes = await makeRequest(
+      baseUrl,
+      `/api/documents/${discInvRes.body.data.doc_id}`,
+      'PUT',
+      {
+        customer_name: 'Discount Client Updated',
+        place_of_supply: 'Delhi',
+        items: [
+          { product_id: product.product_id, product_name: product.name, hsn_code: '8517', unit_price: 1000, gst_rate: 18, qty: 2, discount_pct: 10 },
+        ],
+      },
+      ownerHeaders
+    );
+    assert.strictEqual(editedInvRes.status, 200, `Edit invoice failed: ${JSON.stringify(editedInvRes.body)}`);
+    assert.strictEqual(editedInvRes.body.data.customer_name, 'Discount Client Updated');
+    assert.strictEqual(editedInvRes.body.data.subtotal, 2000);
+    assert.strictEqual(editedInvRes.body.data.discount_amount, 200);
+    assert.strictEqual(editedInvRes.body.data.total, 1800);
+
+    // Bulk export endpoint check: GET /api/documents?type=INVOICE&includeItems=true
+    const bulkRes = await makeRequest(baseUrl, '/api/documents?type=INVOICE&includeItems=true', 'GET', null, ownerHeaders);
+    assert.strictEqual(bulkRes.status, 200);
+    assert(Array.isArray(bulkRes.body.data) && bulkRes.body.data.length >= 1);
+    const bulkEdited = bulkRes.body.data.find((d) => d.doc_id === discInvRes.body.data.doc_id);
+    assert(bulkEdited && Array.isArray(bulkEdited.items) && bulkEdited.items.length === 1, 'includeItems=true must return line items');
+    assert.strictEqual(bulkEdited.items[0].product_id, product.product_id);
+    assert.strictEqual(bulkEdited.items[0].hsn_code, '8517');
+    console.log('  ✅ Intra-state (CGST+SGST), Inter-state (IGST), product-wise discounts, edit invoice, bulk export items, and status update passed');
 
     // ------------------------------------------------------------------
     // 8. Estimate -> Convert to Invoice -> Low Stock Trigger
@@ -323,12 +398,62 @@ async function runTests() {
     const dashRes = await makeRequest(baseUrl, '/api/dashboard', 'GET', null, ownerHeaders);
     assert.strictEqual(dashRes.status, 200);
     assert(dashRes.body.data.totalInvoiced > 0, 'Dashboard totalInvoiced must reflect invoices');
+    const invoicedBeforeMemo = dashRes.body.data.totalInvoiced;
     assert(dashRes.body.data.lowStockCount >= 1, 'Dashboard lowStockCount must flag product at 2 <= 3');
     assert(
       dashRes.body.data.lowStockAlertList.some((p) => p.product_id === product.product_id),
       'lowStockAlertList must include Enterprise Router'
     );
-    console.log('  ✅ Estimate conversion, stock deduction (10 -> 2), and dashboard low-stock alert passed');
+
+    // Cash Memo (MEMO) deducts inventory stock but does NOT count in totalInvoiced
+    const prodBeforeMemo = await makeRequest(baseUrl, `/api/products/${autoProdRes.body.data.product_id}`, 'GET', null, ownerHeaders);
+    const stockBeforeMemo = prodBeforeMemo.body.data.stock_qty;
+    const memoRes = await makeRequest(
+      baseUrl,
+      '/api/documents',
+      'POST',
+      {
+        doc_type: 'MEMO',
+        customer_name: 'Walk-in Customer',
+        items: [{ product_id: autoProdRes.body.data.product_id, product_name: 'Auto ID Item', unit_price: 250, gst_rate: 18, qty: 2 }],
+      },
+      ownerHeaders
+    );
+    assert.strictEqual(memoRes.status, 201, `Cash Memo create failed: ${JSON.stringify(memoRes.body)}`);
+    assert.strictEqual(memoRes.body.data.doc_type, 'MEMO');
+    const prodAfterMemo = await makeRequest(baseUrl, `/api/products/${autoProdRes.body.data.product_id}`, 'GET', null, ownerHeaders);
+    assert.strictEqual(prodAfterMemo.body.data.stock_qty, stockBeforeMemo - 2, 'Cash Memo must deduct inventory stock');
+    const dashAfterMemo = await makeRequest(baseUrl, '/api/dashboard', 'GET', null, ownerHeaders);
+    assert.strictEqual(dashAfterMemo.body.data.totalInvoiced, invoicedBeforeMemo, 'Cash Memo must not count toward totalInvoiced');
+    assert(dashAfterMemo.body.data.numberOfMemos >= 1, 'Dashboard must count Cash Memos separately');
+
+    // Unavailable / non-inventory product rejected for BOTH Invoice and Cash Memo
+    const missingProdInv = await makeRequest(
+      baseUrl,
+      '/api/documents',
+      'POST',
+      {
+        doc_type: 'INVOICE',
+        customer_name: 'Bad Inv',
+        items: [{ product_id: '', product_name: 'Ghost Product', unit_price: 100, gst_rate: 18, qty: 1 }],
+      },
+      ownerHeaders
+    );
+    assert.strictEqual(missingProdInv.status, 400, 'Invoice with non-inventory product must be rejected');
+
+    const missingProdMemo = await makeRequest(
+      baseUrl,
+      '/api/documents',
+      'POST',
+      {
+        doc_type: 'MEMO',
+        customer_name: 'Walk-in Customer',
+        items: [{ product_id: 'NON-EXISTENT-ID', product_name: 'Ghost Product', unit_price: 100, gst_rate: 18, qty: 1 }],
+      },
+      ownerHeaders
+    );
+    assert.strictEqual(missingProdMemo.status, 400, 'Cash Memo with non-inventory product must be rejected');
+    console.log('  ✅ Estimate conversion, Cash Memo stock deduction (excluded from totalInvoiced), unavailable-product guard, and dashboard low-stock alert passed');
 
     // ------------------------------------------------------------------
     // 9. RBAC Enforcement (Viewer cannot create products)

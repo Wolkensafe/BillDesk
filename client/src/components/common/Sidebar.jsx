@@ -32,7 +32,7 @@ export default function Sidebar({
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { id: 'invoices', label: 'Invoices', icon: Receipt },
     { id: 'estimates', label: 'Estimates', icon: FileSpreadsheet },
-    { id: 'memos', label: 'Memos', icon: FileText },
+    { id: 'memos', label: 'Cash Memos', icon: FileText },
     { id: 'inventory', label: 'Inventory', icon: Boxes },
     { id: 'settings', label: 'Settings', icon: Settings },
   ];

@@ -65,6 +65,7 @@ export default function App() {
 
   // Document Create Modal state
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+  const [editingDoc, setEditingDoc] = useState(null);
   const [createModalType, setCreateModalType] = useState('INVOICE');
 
   // RBAC Permission Helper
@@ -219,8 +220,30 @@ export default function App() {
   }
 
   function handleOpenCreate(type = 'INVOICE') {
+    setEditingDoc(null);
     setCreateModalType(type);
     setIsCreateModalOpen(true);
+  }
+
+  async function handleOpenEditDoc(docOrId) {
+    if (!docOrId) return;
+    if (typeof docOrId === 'object' && docOrId.doc_id && Array.isArray(docOrId.items)) {
+      setEditingDoc(docOrId);
+      setCreateModalType(docOrId.doc_type || 'INVOICE');
+      setIsCreateModalOpen(true);
+      return;
+    }
+    const id = typeof docOrId === 'object' ? docOrId.doc_id : docOrId;
+    try {
+      const res = await api.getDocument(id);
+      if (res?.data) {
+        setEditingDoc(res.data);
+        setCreateModalType(res.data.doc_type || 'INVOICE');
+        setIsCreateModalOpen(true);
+      }
+    } catch (err) {
+      console.error('Failed to load document for editing:', err);
+    }
   }
 
   function handleViewDoc(docId) {
@@ -441,7 +464,9 @@ export default function App() {
             <DocumentViewPage
               documentId={viewingDocId}
               onBack={handleBackFromDoc}
+              onEditDoc={handleOpenEditDoc}
               onDocUpdated={handleTriggerRefresh}
+              refreshTrigger={refreshTrigger}
               canDo={canDo}
             />
           ) : !canView(activeTab) ? (
@@ -470,6 +495,7 @@ export default function App() {
                   docType="INVOICE"
                   onOpenCreate={handleOpenCreate}
                   onViewDoc={handleViewDoc}
+                  onEditDoc={handleOpenEditDoc}
                   refreshTrigger={refreshTrigger}
                   canDo={canDo}
                 />
@@ -490,6 +516,7 @@ export default function App() {
                   docType="MEMO"
                   onOpenCreate={handleOpenCreate}
                   onViewDoc={handleViewDoc}
+                  onEditDoc={handleOpenEditDoc}
                   refreshTrigger={refreshTrigger}
                   canDo={canDo}
                 />
@@ -507,14 +534,19 @@ export default function App() {
         </main>
       </div>
 
-      {/* Create Document Modal */}
+      {/* Create / Edit Document Modal */}
       <DocumentCreateModal
         isOpen={isCreateModalOpen}
-        onClose={() => setIsCreateModalOpen(false)}
+        onClose={() => {
+          setIsCreateModalOpen(false);
+          setEditingDoc(null);
+        }}
         initialType={createModalType}
-        onSuccess={(newDoc) => {
+        editingDoc={editingDoc}
+        onSuccess={(savedDoc) => {
+          setEditingDoc(null);
           handleTriggerRefresh();
-          handleViewDoc(newDoc.doc_id);
+          handleViewDoc(savedDoc.doc_id);
         }}
       />
 

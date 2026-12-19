@@ -39,7 +39,7 @@ export default function DashboardView({
     const t = String(type || '').toUpperCase();
     if (t === 'INVOICE') return <span className="badge badge-info">Invoice</span>;
     if (t === 'ESTIMATE') return <span className="badge badge-pending">Estimate</span>;
-    if (t === 'MEMO') return <span className="badge badge-converted">Memo</span>;
+    if (t === 'MEMO') return <span className="badge badge-converted">Cash Memo</span>;
     return <span className="badge">{type}</span>;
   }
 
@@ -67,7 +67,7 @@ export default function DashboardView({
           )}
           {canDo('memos', 'create') && (
             <button className="btn btn-secondary" onClick={() => onOpenCreate('MEMO')}>
-              <Plus size={16} /> New Memo
+              <Plus size={16} /> New Cash Memo
             </button>
           )}
         </div>
@@ -131,15 +131,15 @@ export default function DashboardView({
           </div>
         </div>
 
-        {/* 5. Number of Memos */}
+        {/* 5. Number of Cash Memos */}
         <div className="stat-card">
           <div className="stat-icon indigo" style={{ background: '#f5f3ff', color: '#7c3aed' }}>
             <FileText size={22} />
           </div>
           <div className="stat-content">
-            <span className="stat-label">Number of Memos</span>
+            <span className="stat-label">Number of Cash Memos</span>
             <span className="stat-value">{numberOfMemos}</span>
-            <span className="stat-subtext">Delivery notes</span>
+            <span className="stat-subtext">Counter cash bills</span>
           </div>
         </div>
 
@@ -165,7 +165,7 @@ export default function DashboardView({
           <div className="card-header">
             <div>
               <h2 className="card-title">Recent Documents (Last 6)</h2>
-              <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Latest Invoices, Estimates, and Memos</p>
+              <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Latest Invoices, Estimates, and Cash Memos</p>
             </div>
             <button
               className="btn btn-secondary btn-sm"

@@ -107,12 +107,22 @@ export const api = {
     }),
 
   // Documents
-  getDocuments: (type = '') =>
-    request(`/documents${type ? `?type=${encodeURIComponent(type)}` : ''}`),
+  getDocuments: (type = '', { includeItems = false } = {}) => {
+    const params = new URLSearchParams();
+    if (type) params.set('type', type);
+    if (includeItems) params.set('includeItems', 'true');
+    const qs = params.toString();
+    return request(`/documents${qs ? `?${qs}` : ''}`);
+  },
   getDocument: (id) => request(`/documents/${encodeURIComponent(id)}`),
   createDocument: (doc) =>
     request('/documents', {
       method: 'POST',
+      body: JSON.stringify(doc),
+    }),
+  updateDocument: (id, doc) =>
+    request(`/documents/${encodeURIComponent(id)}`, {
+      method: 'PUT',
       body: JSON.stringify(doc),
     }),
   updateDocumentStatus: (id, status) =>
