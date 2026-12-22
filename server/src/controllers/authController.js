@@ -1,17 +1,46 @@
 'use strict';
 
 const orgService = require('../services/orgService');
+const otpService = require('../services/otpService');
 
 /**
- * Handle organization signup
+ * Send email verification OTP for registration
+ */
+async function sendOtp(req, res, next) {
+  try {
+    const { email } = req.body;
+    const result = await otpService.sendSignupOtp(email);
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * Verify email OTP and issue signed verification token
+ */
+async function verifyOtp(req, res, next) {
+  try {
+    const { email, otp, challengeToken } = req.body;
+    const result = otpService.verifySignupOtp(email, otp, challengeToken);
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+}
+
+/**
+ * Handle organization signup (requires verified email OTP token)
  */
 async function signup(req, res, next) {
   try {
-    const { orgName, contactName, username, email, phone, address, gstin, logo } = req.body;
+    const { orgName, contactName, username, email, phone, password, verificationToken, address, gstin, logo } = req.body;
     const result = await orgService.signupOrganization({
       username: username || contactName,
       email,
       phone,
+      password,
+      verificationToken,
       logo,
       orgName: orgName || username,
       contactName: contactName || username,
@@ -72,33 +101,6 @@ async function changePassword(req, res, next) {
 }
 
 /**
- * Handle organization approval
- */
-async function approve(req, res, next) {
-  try {
-    const token = req.query.token || req.body.token;
-    const result = await orgService.approveOrganization(token);
-    res.json(result);
-  } catch (err) {
-    next(err);
-  }
-}
-
-/**
- * Handle organization rejection
- */
-async function reject(req, res, next) {
-  try {
-    const token = req.query.token || req.body.token;
-    const reason = req.query.reason || req.body.reason;
-    const result = await orgService.rejectOrganization(token, reason);
-    res.json(result);
-  } catch (err) {
-    next(err);
-  }
-}
-
-/**
  * List organizations (for admin review)
  */
 async function listOrganizations(req, res, next) {
@@ -138,11 +140,11 @@ async function getMe(req, res, next) {
 }
 
 module.exports = {
+  sendOtp,
+  verifyOtp,
   signup,
   login,
   changePassword,
-  approve,
-  reject,
   listOrganizations,
   getMe,
 };

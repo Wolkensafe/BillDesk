@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import Modal from '../common/Modal';
 import { api } from '../../api';
+import * as XLSX from 'xlsx';
 
 const DEFAULT_FIELDS = [
   { key: 'doc_no', label: 'Invoice No', enabled: true, type: 'string' },
@@ -35,15 +36,6 @@ const DEFAULT_FIELDS = [
   { key: 'total', label: 'Invoice Total', enabled: true, type: 'number' },
   { key: 'balance_due', label: 'Balance Due', enabled: false, type: 'number' },
 ];
-
-function escapeXml(str) {
-  return String(str ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&apos;');
-}
 
 function escapeHtml(str) {
   return String(str ?? '')
@@ -126,59 +118,26 @@ function buildRows(documents) {
   return rows;
 }
 
-function downloadExcelXls(rows, selectedFields, filename) {
-  const headerCells = selectedFields
-    .map(
-      (f) =>
-        `<Cell ss:StyleID="Header"><Data ss:Type="String">${escapeXml(f.label || f.key)}</Data></Cell>`
-    )
-    .join('');
+function downloadExcelXlsx(rows, selectedFields, filename) {
+  const headers = selectedFields.map((f) => f.label || f.key);
+  const aoa = [
+    headers,
+    ...rows.map((row) =>
+      selectedFields.map((f) => {
+        const val = row[f.key];
+        if (f.type === 'number' && !Number.isNaN(Number(val)) && val !== '' && val !== null && val !== undefined) {
+          return Number(val);
+        }
+        return val ?? '';
+      })
+    ),
+  ];
 
-  const bodyRows = rows
-    .map((row) => {
-      const cells = selectedFields
-        .map((f) => {
-          const val = row[f.key];
-          if (f.type === 'number' && !Number.isNaN(Number(val)) && val !== '' && val !== null && val !== undefined) {
-            return `<Cell><Data ss:Type="Number">${Number(val)}</Data></Cell>`;
-          }
-          return `<Cell><Data ss:Type="String">${escapeXml(val)}</Data></Cell>`;
-        })
-        .join('');
-      return `<Row>${cells}</Row>`;
-    })
-    .join('');
-
-  const xml = `<?xml version="1.0"?>
-<?mso-application progid="Excel.Sheet"?>
-<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
-  xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">
-  <Styles>
-    <Style ss:ID="Default" ss:Name="Normal">
-      <Font ss:Size="10" ss:FontName="Calibri"/>
-    </Style>
-    <Style ss:ID="Header">
-      <Font ss:Bold="1" ss:Size="10" ss:Color="#FFFFFF" ss:FontName="Calibri"/>
-      <Interior ss:Color="#1E3A8A" ss:Pattern="Solid"/>
-    </Style>
-  </Styles>
-  <Worksheet ss:Name="Invoices">
-    <Table>
-      <Row>${headerCells}</Row>
-      ${bodyRows}
-    </Table>
-  </Worksheet>
-</Workbook>`;
-
-  const blob = new Blob([xml], { type: 'application/vnd.ms-excel;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  ws['!cols'] = selectedFields.map((f) => ({ wch: Math.max(14, String(f.label || f.key).length + 4) }));
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Invoices');
+  XLSX.writeFile(wb, filename);
 }
 
 function openPdfPrintWindow(rows, selectedFields, docType) {
@@ -301,7 +260,7 @@ export default function BulkExportModal({ isOpen, onClose, docType = 'INVOICE' }
       const dateStr = new Date().toISOString().split('T')[0];
 
       if (format === 'excel') {
-        downloadExcelXls(rows, selectedFields, `${docType.toLowerCase()}s-export-${dateStr}.xls`);
+        downloadExcelXlsx(rows, selectedFields, `${docType.toLowerCase()}s-export-${dateStr}.xlsx`);
       } else {
         openPdfPrintWindow(rows, selectedFields, docType);
       }
@@ -361,7 +320,7 @@ export default function BulkExportModal({ isOpen, onClose, docType = 'INVOICE' }
             className={`btn ${format === 'excel' ? 'btn-primary' : 'btn-secondary'}`}
             style={{ justifyContent: 'center', padding: '0.75rem' }}
           >
-            <FileSpreadsheet size={18} /> Excel (.xls)
+            <FileSpreadsheet size={18} /> Excel (.xlsx)
           </button>
           <button
             type="button"

@@ -2114,4 +2114,16 @@ input.invoice-item-field:focus,
     border-radius: 0;
     box-shadow: none;
   }
+
+  .analytics-print-root {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .analytics-print-root .card,
+  .analytics-print-root .stat-card {
+    break-inside: avoid;
+    page-break-inside: avoid;
+    box-shadow: none;
+  }
 }

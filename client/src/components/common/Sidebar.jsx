@@ -1,14 +1,13 @@
 import React from 'react';
 import {
   LayoutDashboard,
+  BarChart3,
   Receipt,
   FileSpreadsheet,
   FileText,
   Boxes,
   Plus,
   Settings,
-  RefreshCw,
-  ShieldCheck,
   Layers,
   X,
 } from 'lucide-react';
@@ -17,19 +16,15 @@ export default function Sidebar({
   activeTab,
   setActiveTab,
   onOpenNewDoc,
-  systemStatus,
-  onRefresh,
-  onOpenAdminApprovals,
   mobileOpen = false,
   onCloseMobile,
   canDo = () => true,
   canView = () => true,
 }) {
-  const isConnected = systemStatus?.isDatabaseConnected || systemStatus?.status === 'online';
-  const dbLabel = systemStatus?.database ? `${systemStatus.database} Live` : 'Connected';
 
   const allNavItems = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+    { id: 'analytics', label: 'Analytics', icon: BarChart3 },
     { id: 'invoices', label: 'Invoices', icon: Receipt },
     { id: 'estimates', label: 'Estimates', icon: FileSpreadsheet },
     { id: 'memos', label: 'Cash Memos', icon: FileText },
@@ -38,7 +33,7 @@ export default function Sidebar({
   ];
 
   // Filter navigation items by permission (must have 'view' permission on module)
-  const navItems = allNavItems.filter((item) => canView(item.id));
+  const navItems = allNavItems.filter((item) => canView(item.id === 'analytics' ? 'dashboard' : item.id));
 
   function handleItemClick(tabId) {
     setActiveTab(tabId);
@@ -115,51 +110,6 @@ export default function Sidebar({
               );
             })}
           </nav>
-        </div>
-
-        {/* Sidebar Footer Utility */}
-        <div className="sidebar-footer">
-          {/* Status Badge */}
-          <div
-            className={`status-pill ${isConnected ? '' : 'test-mode'}`}
-            style={{ width: '100%', justifyContent: 'center', padding: '6px 12px' }}
-            title={systemStatus?.database || ''}
-          >
-            <span className="status-dot" />
-            <span className="status-text">
-              {isConnected ? dbLabel : 'Connecting...'}
-            </span>
-          </div>
-
-          {/* Quick Utility Actions */}
-          <div className="sidebar-quick-tools">
-            {onRefresh && (canDo('sync', 'run_sync') || canDo('sync', 'view')) && (
-              <button
-                type="button"
-                className="btn btn-secondary sidebar-tool-btn"
-                onClick={onRefresh}
-                title="Refresh Live Data"
-              >
-                <RefreshCw size={14} />
-                <span>Sync</span>
-              </button>
-            )}
-
-            {onOpenAdminApprovals && canDo('approvals', 'view') && (
-              <button
-                type="button"
-                className="btn btn-secondary sidebar-tool-btn"
-                onClick={() => {
-                  if (onCloseMobile) onCloseMobile();
-                  onOpenAdminApprovals();
-                }}
-                title="Organization Approvals"
-              >
-                <ShieldCheck size={14} />
-                <span>Approvals</span>
-              </button>
-            )}
-          </div>
         </div>
       </aside>
     </>

@@ -113,31 +113,69 @@ async function runTests() {
     console.log('  ✅ Invalid bearer tokens are rejected with 401');
 
     // ------------------------------------------------------------------
-    // 4. Org Signup -> Approval -> Login -> Password Change
+    // 4. Email OTP Verification -> Immediate Signup -> Login -> Password Change
     // ------------------------------------------------------------------
     const ts = Date.now();
     const orgEmail = `e2e_owner_${ts}@example.com`;
     const orgPhone = `+91 9${String(ts).slice(-9)}`;
+    const initialPwd = `InitPass#${ts}`;
+
+    // Legacy approval endpoint must be removed
+    const legacyApprove = await makeRequest(baseUrl, '/api/auth/approve?token=test');
+    assert.strictEqual(legacyApprove.status, 404, 'Legacy /api/auth/approve must be removed (404)');
+
+    // Signup without OTP verification must fail
+    const unverifiedSignup = await makeRequest(baseUrl, '/api/auth/signup', 'POST', {
+      orgName: `E2E Corp ${ts}`,
+      contactName: `E2E Owner ${ts}`,
+      email: orgEmail,
+      phone: orgPhone,
+      password: initialPwd,
+      orgState: 'Delhi',
+    });
+    assert(unverifiedSignup.status >= 400, 'Signup without email OTP verification must be rejected');
+
+    // Send OTP
+    const sendOtpRes = await makeRequest(baseUrl, '/api/auth/send-otp', 'POST', { email: orgEmail });
+    assert.strictEqual(sendOtpRes.status, 200, `Send OTP failed: ${JSON.stringify(sendOtpRes.body)}`);
+    assert(sendOtpRes.body._devOtp, 'Dev mode must return _devOtp for testing');
+
+    // Wrong OTP must fail
+    const wrongOtpRes = await makeRequest(baseUrl, '/api/auth/verify-otp', 'POST', {
+      email: orgEmail,
+      otp: '000000',
+    });
+    if (sendOtpRes.body._devOtp !== '000000') {
+      assert(wrongOtpRes.status >= 400, 'Wrong OTP must be rejected');
+    }
+
+    // Verify valid OTP
+    const verifyOtpRes = await makeRequest(baseUrl, '/api/auth/verify-otp', 'POST', {
+      email: orgEmail,
+      otp: sendOtpRes.body._devOtp,
+    });
+    assert.strictEqual(verifyOtpRes.status, 200, `Verify OTP failed: ${JSON.stringify(verifyOtpRes.body)}`);
+    assert(verifyOtpRes.body.verificationToken, 'Verify OTP must return verificationToken');
+
+    // Complete Signup (active immediately, no approval step)
     const signupRes = await makeRequest(baseUrl, '/api/auth/signup', 'POST', {
       orgName: `E2E Corp ${ts}`,
       contactName: `E2E Owner ${ts}`,
       email: orgEmail,
       phone: orgPhone,
+      password: initialPwd,
+      verificationToken: verifyOtpRes.body.verificationToken,
       orgState: 'Delhi',
     });
     assert.strictEqual(signupRes.status, 201, `Signup failed: ${JSON.stringify(signupRes.body)}`);
     assert.strictEqual(signupRes.body.success, true);
-
-    const pendingOrgs = await orgService.listOrganizations({ includeTokens: true });
-    const createdOrg = pendingOrgs.find((o) => o.email === orgEmail);
-    assert(createdOrg && createdOrg.approvalToken, 'Created org must have an approvalToken');
-
-    const approveRes = await makeRequest(baseUrl, `/api/auth/approve?token=${createdOrg.approvalToken}`);
-    assert.strictEqual(approveRes.status, 200);
+    assert.strictEqual(signupRes.body.status, 'APPROVED');
+    assert(signupRes.body.data?.token, 'Signup must immediately return active session token');
+    const createdOrg = signupRes.body.data.org;
 
     const loginRes = await makeRequest(baseUrl, '/api/auth/login', 'POST', {
       userId: orgEmail,
-      password: 'admin123',
+      password: initialPwd,
     });
     assert.strictEqual(loginRes.status, 200);
     assert.strictEqual(loginRes.body.success, true);
@@ -150,7 +188,7 @@ async function runTests() {
     const newPwd = `SecurePass#${ts}`;
     const unauthPwdRes = await makeRequest(baseUrl, '/api/auth/change-password', 'POST', {
       userId: createdOrg.orgId,
-      currentPassword: 'admin123',
+      currentPassword: initialPwd,
       newPassword: newPwd,
       confirmPassword: newPwd,
     });
@@ -174,7 +212,7 @@ async function runTests() {
       'POST',
       {
         userId: createdOrg.orgId,
-        currentPassword: 'admin123',
+        currentPassword: initialPwd,
         newPassword: newPwd,
         confirmPassword: newPwd,
       },
@@ -185,9 +223,9 @@ async function runTests() {
 
     const oldPwdLogin = await makeRequest(baseUrl, '/api/auth/login', 'POST', {
       userId: orgEmail,
-      password: 'admin123',
+      password: initialPwd,
     });
-    assert(oldPwdLogin.status >= 400, 'Old temporary password must be rejected after change');
+    assert(oldPwdLogin.status >= 400, 'Old password must be rejected after change');
 
     const newPwdLogin = await makeRequest(baseUrl, '/api/auth/login', 'POST', {
       userId: orgEmail,
@@ -198,7 +236,7 @@ async function runTests() {
       Authorization: `Bearer ${newPwdLogin.body.data.token}`,
       'X-Org-ID': createdOrg.orgId,
     };
-    console.log('  ✅ Signup -> Approve -> Login -> Change Password -> Re-login passed');
+    console.log('  ✅ Email OTP -> Immediate Signup -> Login -> Change Password -> Re-login passed');
 
     // ------------------------------------------------------------------
     // 5. Settings Default Hygiene & Update
@@ -247,6 +285,42 @@ async function runTests() {
     assert.strictEqual(prodRes.status, 201, `Product create failed: ${JSON.stringify(prodRes.body)}`);
     const product = prodRes.body.data;
     assert.strictEqual(product.stock_qty, 10);
+
+    // Adding an existing product_id must increment its stock instead of creating a duplicate
+    const rstInit = await makeRequest(
+      baseUrl,
+      '/api/products',
+      'POST',
+      {
+        product_id: `RST-${ts}`,
+        name: 'Restock Test Item',
+        unit: 'pcs',
+        price: 50,
+        gst_rate: 18,
+        discount_pct: 12,
+        stock_qty: 5,
+        min_stock: 1,
+      },
+      ownerHeaders
+    );
+    assert.strictEqual(rstInit.status, 201);
+    assert.strictEqual(rstInit.body.data.discount_pct, 12, 'Product must store default discount_pct');
+    const restockRes = await makeRequest(
+      baseUrl,
+      '/api/products',
+      'POST',
+      {
+        product_id: `rst-${ts}`,
+        name: 'Restock Test Item Duplicate',
+        price: 999,
+        stock_qty: 4,
+      },
+      ownerHeaders
+    );
+    assert.strictEqual(restockRes.status, 201, `Product restock-on-duplicate failed: ${JSON.stringify(restockRes.body)}`);
+    assert.strictEqual(restockRes.body.data.product_id, `RST-${ts}`, 'Must match existing product_id');
+    assert.strictEqual(restockRes.body.data.stock_qty, 9, 'Must add stock_qty to existing product');
+    assert.strictEqual(restockRes.body.data.name, 'Restock Test Item', 'Must preserve existing product details');
 
     // Auto-generated product_id when left blank
     const autoProdRes = await makeRequest(
@@ -453,7 +527,18 @@ async function runTests() {
       ownerHeaders
     );
     assert.strictEqual(missingProdMemo.status, 400, 'Cash Memo with non-inventory product must be rejected');
-    console.log('  ✅ Estimate conversion, Cash Memo stock deduction (excluded from totalInvoiced), unavailable-product guard, and dashboard low-stock alert passed');
+
+    // Analytics endpoint verification
+    const analyticsRes = await makeRequest(baseUrl, '/api/analytics', 'GET', null, ownerHeaders);
+    assert.strictEqual(analyticsRes.status, 200, `Analytics failed: ${JSON.stringify(analyticsRes.body)}`);
+    const aData = analyticsRes.body.data;
+    assert(aData.totalSales > 0, 'Analytics totalSales must be > 0');
+    assert(Array.isArray(aData.topPerformers) && aData.topPerformers.length > 0, 'Analytics must include topPerformers');
+    assert(Array.isArray(aData.leastPerformers) && aData.leastPerformers.length > 0, 'Analytics must include leastPerformers');
+    assert.strictEqual(aData.trends.week.length, 7, 'Weekly trend must have 7 days');
+    assert.strictEqual(aData.trends.month.length, 30, 'Monthly trend must have 30 days');
+    assert.strictEqual(aData.trends.year.length, 12, 'Yearly trend must have 12 months');
+    console.log('  ✅ Estimate conversion, Cash Memo stock deduction (excluded from totalInvoiced), unavailable-product guard, analytics, and dashboard low-stock alert passed');
 
     // ------------------------------------------------------------------
     // 9. RBAC Enforcement (Viewer cannot create products)

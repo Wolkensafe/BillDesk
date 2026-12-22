@@ -25,6 +25,12 @@ function handleSupabaseError(error, context = '') {
   throw new Error(error.message || `Supabase error during ${context}`);
 }
 
+function clampDiscountPct(val) {
+  const n = typeof val === 'number' ? val : parseFloat(val);
+  if (!Number.isFinite(n)) return 0;
+  return Math.min(100, Math.max(0, Math.round(n * 100) / 100));
+}
+
 function formatProduct(row) {
   const stockQty = typeof row.stock_qty === 'number' ? row.stock_qty : parseFloat(row.stock_qty) || 0;
   const minStock = typeof row.min_stock === 'number' ? row.min_stock : parseFloat(row.min_stock) || 0;
@@ -41,6 +47,7 @@ function formatProduct(row) {
     description: String(row.description || '').trim(),
     hsn_code: String(row.hsn_code || '').trim(),
     gst_rate: typeof row.gst_rate === 'number' ? row.gst_rate : parseFloat(row.gst_rate) || 0,
+    discount_pct: clampDiscountPct(row.discount_pct),
     is_low_stock: stockQty <= minStock,
     status: stockQty <= minStock ? 'Low' : 'OK',
   };
@@ -99,22 +106,80 @@ async function generateProductId(orgId) {
 
 async function createProduct(data) {
   const orgId = getCurrentOrgId();
-  const productId = data.product_id?.trim() || (await generateProductId(orgId));
+  const rawProductId = data.product_id?.trim() || '';
+
+  if (rawProductId) {
+    const escapedId = rawProductId.replace(/[\\%_]/g, '\\$&');
+    const { data: existing, error: fetchErr } = await getClient()
+      .from('products')
+      .select('*')
+      .eq('org_id', orgId)
+      .ilike('product_id', escapedId)
+      .maybeSingle();
+    if (fetchErr) handleSupabaseError(fetchErr, `checking existing product ${rawProductId}`);
+
+    if (existing) {
+      const addedQty = parseFloat(data.stock_qty) || 0;
+      const newStockQty = (parseFloat(existing.stock_qty) || 0) + addedQty;
+      const { data: updatedRows, error: updateErr } = await getClient()
+        .from('products')
+        .update({ stock_qty: newStockQty })
+        .eq('product_id', existing.product_id)
+        .eq('org_id', orgId)
+        .select();
+      if (updateErr) handleSupabaseError(updateErr, `updating stock for ${existing.product_id}`);
+
+      if (addedQty !== 0) {
+        await getClient().from('stock_movements').insert([
+          {
+            id: uuidv4(),
+            org_id: orgId,
+            product_id: existing.product_id,
+            doc_id: 'RESTOCK',
+            qty_change: addedQty,
+            reason: `Stock added via Add Product (+${addedQty})`,
+            created_at: new Date().toISOString(),
+          },
+        ]);
+      }
+
+      const updatedProduct =
+        updatedRows && updatedRows[0] ? updatedRows[0] : { ...existing, stock_qty: newStockQty };
+      return formatProduct(updatedProduct);
+    }
+  }
+
+  const price = parseFloat(data.price) || 0;
+  const stockQty = parseFloat(data.stock_qty) || 0;
+  const minStock = parseFloat(data.min_stock) || 0;
+  if (price < 0 || stockQty < 0 || minStock < 0) {
+    const err = new Error('Price, Stock Quantity, and Min Stock Threshold cannot be negative.');
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const productId = rawProductId || (await generateProductId(orgId));
+  const discountPct = clampDiscountPct(data.discount_pct);
   const newProduct = {
     org_id: orgId,
     product_id: productId,
     name: data.name?.trim() || '',
     unit: data.unit?.trim() || 'pcs',
-    price: parseFloat(data.price) || 0,
-    stock_qty: parseFloat(data.stock_qty) || 0,
-    min_stock: parseFloat(data.min_stock) || 0,
+    price,
+    stock_qty: stockQty,
+    min_stock: minStock,
     description: data.description?.trim() || '',
     hsn_code: data.hsn_code?.trim() || '',
     gst_rate: parseFloat(data.gst_rate) || 0,
+    discount_pct: discountPct,
   };
-  const { data: inserted, error } = await getClient().from('products').insert([newProduct]).select();
+  let { data: inserted, error } = await getClient().from('products').insert([newProduct]).select();
+  if (error && String(error.message || '').includes("Could not find the 'discount_pct'")) {
+    const { discount_pct: _omit, ...fallbackProduct } = newProduct;
+    ({ data: inserted, error } = await getClient().from('products').insert([fallbackProduct]).select());
+  }
   if (error) handleSupabaseError(error, 'creating product');
-  const insertedProduct = inserted && inserted[0] ? inserted[0] : newProduct;
+  const insertedProduct = inserted && inserted[0] ? { discount_pct: discountPct, ...inserted[0] } : newProduct;
   if (insertedProduct.stock_qty > 0) {
     await getClient().from('stock_movements').insert([
       {
@@ -144,24 +209,45 @@ async function updateProduct(productId, data) {
     handleSupabaseError(fetchErr, `fetching product ${productId}`);
   }
   const existing = existingArr;
+  const nextPrice = data.price !== undefined ? parseFloat(data.price) : existing.price;
+  const nextStockQty = data.stock_qty !== undefined ? parseFloat(data.stock_qty) : existing.stock_qty;
+  const nextMinStock = data.min_stock !== undefined ? parseFloat(data.min_stock) : existing.min_stock;
+  if (nextPrice < 0 || nextStockQty < 0 || nextMinStock < 0) {
+    const err = new Error('Price, Stock Quantity, and Min Stock Threshold cannot be negative.');
+    err.statusCode = 400;
+    throw err;
+  }
+
   const updated = {
     org_id: orgId,
     product_id: existing.product_id,
     name: data.name !== undefined ? data.name.trim() : existing.name,
     unit: data.unit !== undefined ? data.unit.trim() : existing.unit,
-    price: data.price !== undefined ? parseFloat(data.price) : existing.price,
-    stock_qty: data.stock_qty !== undefined ? parseFloat(data.stock_qty) : existing.stock_qty,
-    min_stock: data.min_stock !== undefined ? parseFloat(data.min_stock) : existing.min_stock,
+    price: nextPrice,
+    stock_qty: nextStockQty,
+    min_stock: nextMinStock,
     description: data.description !== undefined && data.description !== '' ? data.description.trim() : (existing.description || ''),
     hsn_code: data.hsn_code !== undefined && data.hsn_code !== '' ? data.hsn_code.trim() : (existing.hsn_code || ''),
     gst_rate: data.gst_rate !== undefined && data.gst_rate !== '' ? parseFloat(data.gst_rate) : (existing.gst_rate || 0),
+    discount_pct:
+      data.discount_pct !== undefined && data.discount_pct !== ''
+        ? clampDiscountPct(data.discount_pct)
+        : clampDiscountPct(existing.discount_pct),
   };
 
-  const { error: updateErr } = await getClient()
+  let { error: updateErr } = await getClient()
     .from('products')
     .update(updated)
     .eq('product_id', existing.product_id)
     .eq('org_id', orgId);
+  if (updateErr && String(updateErr.message || '').includes("Could not find the 'discount_pct'")) {
+    const { discount_pct: _omit, ...fallbackUpdated } = updated;
+    ({ error: updateErr } = await getClient()
+      .from('products')
+      .update(fallbackUpdated)
+      .eq('product_id', existing.product_id)
+      .eq('org_id', orgId));
+  }
   if (updateErr) handleSupabaseError(updateErr, 'updating product');
 
   const diff = updated.stock_qty - existing.stock_qty;

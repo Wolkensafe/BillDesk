@@ -36,7 +36,13 @@ export default function AuthPage({
   const [showSignupPassword, setShowSignupPassword] = useState(false);
   const [signupLoading, setSignupLoading] = useState(false);
   const [signupError, setSignupError] = useState('');
-  const [signupSuccessData, setSignupSuccessData] = useState(null);
+  const [otpCode, setOtpCode] = useState('');
+  const [otpSent, setOtpSent] = useState(false);
+  const [otpLoading, setOtpLoading] = useState(false);
+  const [otpInfo, setOtpInfo] = useState('');
+  const [challengeToken, setChallengeToken] = useState('');
+  const [verificationToken, setVerificationToken] = useState('');
+  const [emailVerified, setEmailVerified] = useState(false);
 
   // Handle Login (Supports Admin Email/Phone & Team Member Employee ID)
   async function handleLogin(e) {
@@ -121,112 +127,138 @@ export default function AuthPage({
     }
   }
 
-  // Handle Signup — creates account and immediately logs in (no approval step)
+  async function handleSendOtp() {
+    setSignupError('');
+    setOtpInfo('');
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setSignupError('Please enter a valid work email address.');
+      return;
+    }
+
+    setOtpLoading(true);
+    try {
+      const res = await api.sendOtp(cleanEmail);
+      setOtpSent(true);
+      setEmailVerified(false);
+      setChallengeToken(res.challengeToken || '');
+      setVerificationToken('');
+      if (res._devOtp) {
+        setOtpInfo(`OTP sent (Dev preview: ${res._devOtp})`);
+      } else {
+        setOtpInfo(`Verification code sent to ${cleanEmail}.`);
+      }
+    } catch (err) {
+      setSignupError(err.message || 'Failed to send verification OTP.');
+    } finally {
+      setOtpLoading(false);
+    }
+  }
+
+  async function handleVerifyOtp() {
+    setSignupError('');
+    setOtpInfo('');
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanOtp = otpCode.replace(/\D/g, '').trim();
+    if (cleanOtp.length !== 6) {
+      setSignupError('Please enter the 6-digit OTP sent to your email.');
+      return;
+    }
+
+    setOtpLoading(true);
+    try {
+      const res = await api.verifyOtp(cleanEmail, cleanOtp, challengeToken);
+      setVerificationToken(res.verificationToken);
+      setEmailVerified(true);
+      setOtpInfo('Email verified! Complete your details below to create your account.');
+    } catch (err) {
+      setSignupError(err.message || 'Invalid or expired OTP.');
+    } finally {
+      setOtpLoading(false);
+    }
+  }
+
+  function handleResetEmailVerification() {
+    setEmailVerified(false);
+    setChallengeToken('');
+    setVerificationToken('');
+    setOtpSent(false);
+    setOtpCode('');
+    setOtpInfo('');
+    setSignupError('');
+  }
+
+  // Handle Signup — requires verified email OTP token; creates account & logs in immediately
   async function handleSignup(e) {
     e.preventDefault();
     setSignupError('');
-    setSignupLoading(true);
+    if (!emailVerified || !verificationToken) {
+      setSignupError('Please verify your email address with OTP first.');
+      return;
+    }
+    const pwd = signupPassword.trim();
+    if (pwd.length < 6) {
+      setSignupError('Password must be at least 6 characters.');
+      return;
+    }
 
+    setSignupLoading(true);
     try {
-      const pwd = signupPassword.trim() || 'admin123';
       const cleanUsername = username.trim();
-      const cleanEmail = email.trim();
+      const cleanEmail = email.trim().toLowerCase();
       const cleanPhone = phone.trim();
       const cleanOrgName = (orgName || username).trim();
       const cleanOrgState = orgState.trim() || 'Delhi';
 
-      // Generate a persistent unique organization ID for new organization signup
-      const orgPrefix = cleanOrgName.replace(/[^a-zA-Z0-9]/g, '').slice(0, 4).toUpperCase() || 'ORG';
-      const randomPart = Math.random().toString(36).substring(2, 8).toUpperCase();
-      const generatedOrgId = `ORG-${orgPrefix}-${randomPart}`;
-
-      // Step 1: Create account in Supabase
-      const { data: signUpData, error: signUpError } = await supabase.auth.signUp({
-        email: cleanEmail,
-        password: pwd,
-        options: {
-          data: {
-            username: cleanUsername,
-            full_name: cleanUsername,
-            name: cleanUsername,
-            contactName: cleanUsername,
-            phone: cleanPhone,
-            orgName: cleanOrgName,
-            orgId: generatedOrgId,
-            orgState: cleanOrgState,
-          },
-        },
-      });
-
-      // Also persist to local signup metadata map so display name is instantly known across logins
       if (cleanEmail && cleanUsername) {
         try {
           const namesMap = JSON.parse(localStorage.getItem('billdesk_user_names') || '{}');
-          namesMap[cleanEmail.toLowerCase()] = cleanUsername;
+          namesMap[cleanEmail] = cleanUsername;
           localStorage.setItem('billdesk_user_names', JSON.stringify(namesMap));
-        } catch (_e) {}
+        } catch (_e) { }
       }
 
-      if (signUpError) {
-        throw new Error(signUpError.message);
-      }
-
-      // Step 2: If Supabase returned a session directly, use it
-      if (signUpData?.session) {
-        const user = signUpData.session.user;
-        const org = {
-          orgId: user?.user_metadata?.orgId || generatedOrgId || user?.id || 'default',
-          orgName: cleanOrgName || user?.email?.split('@')[0] || 'My Organization',
-          orgState: cleanOrgState,
-        };
-        localStorage.setItem('billdesk_auth_token', signUpData.session.access_token);
-        localStorage.setItem('billdesk_org_id', org.orgId);
-        localStorage.setItem('billdesk_org_state', cleanOrgState);
-        localStorage.setItem('billdesk_user', JSON.stringify(user));
-        localStorage.setItem('billdesk_org', JSON.stringify(org));
-
-        // Save org_state to settings
-        try {
-          await api.updateSetting('org_state', cleanOrgState);
-        } catch (_e) {}
-
-        onLoginSuccess({ token: signUpData.session.access_token, user, org, mustChangePassword: false });
-        return;
-      }
-
-      // Step 3: Supabase email confirmation is on — sign in immediately with the credentials
-      const { data: sessionData, error: signInError } = await supabase.auth.signInWithPassword({
+      const apiRes = await api.signup({
+        username: cleanUsername,
+        contactName: cleanUsername,
         email: cleanEmail,
+        phone: cleanPhone,
+        orgName: cleanOrgName,
+        orgState: cleanOrgState,
         password: pwd,
+        verificationToken,
       });
 
-      if (signInError) {
-        // Account created but can't auto-login (e.g. email confirmation enabled in Supabase dashboard)
-        // Show a friendly message telling them to check email and log in
+      const session = apiRes?.data;
+      if (session?.token) {
+        localStorage.setItem('billdesk_auth_token', session.token);
+        localStorage.setItem('billdesk_org_id', session.org?.orgId || apiRes.orgId || 'default');
         localStorage.setItem('billdesk_org_state', cleanOrgState);
-        setSignupSuccessData({ orgName: cleanOrgName, orgId: generatedOrgId, email: cleanEmail, username: cleanUsername });
+        localStorage.setItem('billdesk_user', JSON.stringify(session.user));
+        localStorage.setItem('billdesk_org', JSON.stringify(session.org));
+        if (session.permissions) {
+          localStorage.setItem('billdesk_permissions', JSON.stringify(session.permissions));
+        }
+        if (session.userOrganizations) {
+          localStorage.setItem('billdesk_user_orgs', JSON.stringify(session.userOrganizations));
+        }
+
+        try {
+          await api.updateSetting('org_state', cleanOrgState);
+        } catch (_e) { }
+
+        onLoginSuccess({
+          token: session.token,
+          user: session.user,
+          org: session.org,
+          permissions: session.permissions,
+          userOrganizations: session.userOrganizations,
+          mustChangePassword: false,
+        });
         return;
       }
 
-      const user = sessionData?.session?.user || sessionData?.user;
-      const org = {
-        orgId: user?.user_metadata?.orgId || generatedOrgId || user?.id || 'default',
-        orgName: cleanOrgName || user?.email?.split('@')[0] || 'My Organization',
-        orgState: cleanOrgState,
-      };
-
-      localStorage.setItem('billdesk_auth_token', sessionData.session.access_token);
-      localStorage.setItem('billdesk_org_id', org.orgId);
-      localStorage.setItem('billdesk_org_state', cleanOrgState);
-      localStorage.setItem('billdesk_user', JSON.stringify(user));
-      localStorage.setItem('billdesk_org', JSON.stringify(org));
-
-      // Save org_state to settings
-      try {
-        await api.updateSetting('org_state', cleanOrgState);
-      } catch (_e) {}
-
-      onLoginSuccess({ token: sessionData.session.access_token, user, org, mustChangePassword: false });
+      throw new Error(apiRes?.error || 'Failed to create account.');
     } catch (err) {
       setSignupError(err.message || 'Failed to create account. Please try again.');
     } finally {
@@ -262,7 +294,7 @@ export default function AuthPage({
             </div>
             <div className="wb-brand-text-group">
               <span className="wb-brand-title">BillDesk</span>
-              <span className="wb-brand-badge">WolkenSafe Suite</span>
+              <span className="wb-brand-badge">A WolkenSafe Product</span>
             </div>
           </div>
 
@@ -273,42 +305,6 @@ export default function AuthPage({
               receive invoice<br />
               is now super easy.
             </h1>
-            <p className="wb-hero-subtext">
-              Precision billing, real-time multi-tenant inventory, and effortless financial management powered by WolkenSafe.
-            </p>
-          </div>
-
-          {/* Bottom Glassmorphism Testimonial Card */}
-          <div className="wb-hero-footer">
-            <div className="wb-glass-card">
-              <p className="wb-glass-quote">
-                "BillDesk by WolkenSafe automated our billing and stock ledgers in minutes. High-speed, intuitive, and reliable."
-              </p>
-              <div className="wb-author-row">
-                <img
-                  src="https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=120&q=80"
-                  alt="Sam Jane"
-                  className="wb-avatar"
-                  onError={(e) => {
-                    e.currentTarget.style.display = 'none';
-                    const fallback = e.currentTarget.nextElementSibling;
-                    if (fallback) fallback.style.display = 'flex';
-                  }}
-                />
-                <div className="wb-avatar-fallback" style={{ display: 'none' }}>SJ</div>
-                <div className="wb-author-info">
-                  <span className="wb-author-name">Sam Jane</span>
-                  <span className="wb-author-role">Entrepreneur • WolkenSafe Verified</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Slider Dots */}
-            <div className="wb-slider-dots">
-              <span className="wb-dot-bar"></span>
-              <span className="wb-dot-circle"></span>
-              <span className="wb-dot-circle"></span>
-            </div>
           </div>
         </div>
 
@@ -402,9 +398,11 @@ export default function AuthPage({
                   className="wb-switch-link"
                   onClick={() => {
                     setTab('signup');
+                    setLoginUserId('');
+                    setLoginPassword('');
                     setLoginError('');
                     setSignupError('');
-                    setSignupSuccessData(null);
+                    handleResetEmailVerification();
                   }}
                 >
                   Create Account
@@ -414,77 +412,125 @@ export default function AuthPage({
           ) : (
             /* SIGN UP VIEW */
             <div>
-              {signupSuccessData ? (
-                <div style={{ textAlign: 'center', padding: '1.5rem 0' }}>
-                  <div
-                    style={{
-                      width: '56px',
-                      height: '56px',
-                      borderRadius: '50%',
-                      background: '#ecfdf5',
-                      border: '2px solid #10b981',
-                      color: '#10b981',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      margin: '0 auto 18px',
+              <div className="wb-form-header">
+                <h2 className="wb-form-title">Create Account</h2>
+                <p className="wb-form-subtitle">
+                  {emailVerified
+                    ? 'Email verified — complete your account details'
+                    : 'Verify your work email with a one-time password'}
+                </p>
+              </div>
+
+              {signupError && (
+                <div className="wb-alert-box error">
+                  <AlertCircle size={18} style={{ flexShrink: 0 }} />
+                  <span>{signupError}</span>
+                </div>
+              )}
+
+              {otpInfo && !signupError && (
+                <div
+                  className="wb-alert-box"
+                  style={{
+                    background: '#ecfdf5',
+                    border: '1px solid #a7f3d0',
+                    color: '#065f46',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    padding: '10px 12px',
+                    borderRadius: '8px',
+                    fontSize: '0.825rem',
+                    marginBottom: '1rem',
+                  }}
+                >
+                  <CheckCircle2 size={16} style={{ flexShrink: 0 }} />
+                  <span>{otpInfo}</span>
+                </div>
+              )}
+
+              <form onSubmit={handleSignup}>
+                {/* Step 1: Work Email + OTP Verification */}
+                <div className="wb-notch-field" style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                  <label className="wb-notch-label">Work Email</label>
+                  <input
+                    type="email"
+                    className="wb-notch-input"
+                    placeholder="name@company.com"
+                    value={email}
+                    onChange={(e) => {
+                      setEmail(e.target.value);
+                      if (otpSent || emailVerified) {
+                        setOtpSent(false);
+                        setEmailVerified(false);
+                        setVerificationToken('');
+                        setOtpCode('');
+                        setOtpInfo('');
+                      }
                     }}
-                  >
-                    <CheckCircle2 size={30} />
-                  </div>
-                  <h3 className="wb-form-title" style={{ fontSize: '1.75rem', marginBottom: '8px' }}>
-                    Account Created!
-                  </h3>
-                  <p className="wb-form-subtitle" style={{ marginBottom: '8px' }}>
-                    Welcome, <strong>{signupSuccessData.username || signupSuccessData.orgName}</strong>!
-                  </p>
-                  {signupSuccessData.orgId && (
-                    <div
+                    disabled={emailVerified}
+                    required
+                    autoFocus
+                  />
+                  {!emailVerified ? (
+                    <button
+                      type="button"
+                      className="wb-submit-btn"
+                      onClick={handleSendOtp}
+                      disabled={otpLoading || !email.trim()}
+                      style={{ width: 'auto', whiteSpace: 'nowrap', padding: '0 14px', height: '44px', fontSize: '0.825rem' }}
+                    >
+                      {otpLoading ? 'Sending...' : otpSent ? 'Resend OTP' : 'Send OTP'}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleResetEmailVerification}
                       style={{
-                        margin: '10px auto 16px',
-                        padding: '6px 14px',
-                        background: '#f1f5f9',
-                        borderRadius: '6px',
-                        display: 'inline-block',
-                        fontSize: '0.825rem',
-                        color: '#334155',
+                        background: 'none',
+                        border: 'none',
+                        color: '#2563eb',
+                        fontSize: '0.8rem',
                         fontWeight: 600,
-                        letterSpacing: '0.04em',
+                        cursor: 'pointer',
+                        whiteSpace: 'nowrap',
+                        padding: '0 6px',
                       }}
                     >
-                      Organization ID: <span style={{ color: '#4f46e5', fontWeight: 800 }}>{signupSuccessData.orgId}</span>
-                    </div>
+                      Change
+                    </button>
                   )}
-                  <p className="wb-form-subtitle" style={{ marginBottom: '28px', fontSize: '0.85rem' }}>
-                    Check <strong>{signupSuccessData.email}</strong> for a confirmation link, then come back and log in.
-                  </p>
-                  <button
-                    type="button"
-                    className="wb-submit-btn"
-                    onClick={() => {
-                      setTab('login');
-                      setLoginUserId(signupSuccessData.email || signupSuccessData.username);
-                      setSignupSuccessData(null);
-                    }}
-                  >
-                    Go to Login
-                  </button>
                 </div>
-              ) : (
-                <div>
-                  <div className="wb-form-header">
-                    <h2 className="wb-form-title">Create Account</h2>
-                    <p className="wb-form-subtitle">Register for BillDesk by WolkenSafe</p>
+
+                {otpSent && !emailVerified && (
+                  <div className="wb-notch-field" style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                    <label className="wb-notch-label">6-Digit OTP</label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      className="wb-notch-input"
+                      placeholder="Enter 6-digit code"
+                      value={otpCode}
+                      onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      style={{ letterSpacing: '0.2em', fontWeight: 700 }}
+                      autoFocus
+                    />
+                    <button
+                      type="button"
+                      className="wb-submit-btn"
+                      onClick={handleVerifyOtp}
+                      disabled={otpLoading || otpCode.length !== 6}
+                      style={{ width: 'auto', whiteSpace: 'nowrap', padding: '0 16px', height: '44px', fontSize: '0.825rem' }}
+                    >
+                      {otpLoading ? 'Verifying...' : 'Verify OTP'}
+                    </button>
                   </div>
+                )}
 
-                  {signupError && (
-                    <div className="wb-alert-box error">
-                      <AlertCircle size={18} style={{ flexShrink: 0 }} />
-                      <span>{signupError}</span>
-                    </div>
-                  )}
-
-                  <form onSubmit={handleSignup}>
+                {/* Step 2: Account Details (unlocked once email is verified) */}
+                {emailVerified && (
+                  <>
                     {/* Full Name */}
                     <div className="wb-notch-field">
                       <label className="wb-notch-label">Member Name</label>
@@ -495,20 +541,6 @@ export default function AuthPage({
                         value={username}
                         onChange={(e) => setUsername(e.target.value)}
                         required
-                        autoFocus
-                      />
-                    </div>
-
-                    {/* Email */}
-                    <div className="wb-notch-field">
-                      <label className="wb-notch-label">Work Email</label>
-                      <input
-                        type="email"
-                        className="wb-notch-input"
-                        placeholder="name@company.com"
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        required
                       />
                     </div>
 
@@ -518,7 +550,7 @@ export default function AuthPage({
                       <input
                         type="tel"
                         className="wb-notch-input"
-                        placeholder="+1 555-0199 or 9876543210"
+                        placeholder="+91 9876543210"
                         value={phone}
                         onChange={(e) => setPhone(e.target.value)}
                         required
@@ -562,7 +594,7 @@ export default function AuthPage({
                       <input
                         type={showSignupPassword ? 'text' : 'password'}
                         className="wb-notch-input"
-                        placeholder="Create a secure password"
+                        placeholder="Minimum 6 characters"
                         value={signupPassword}
                         onChange={(e) => setSignupPassword(e.target.value)}
                         required
@@ -586,25 +618,25 @@ export default function AuthPage({
                     >
                       {signupLoading ? 'Creating Account...' : 'Create Account'}
                     </button>
-                  </form>
+                  </>
+                )}
+              </form>
 
-                  {/* Bottom Switch to Login */}
-                  <div className="wb-footer-switch">
-                    <span>Already have an account?</span>
-                    <button
-                      type="button"
-                      className="wb-switch-link"
-                      onClick={() => {
-                        setTab('login');
-                        setLoginError('');
-                        setSignupError('');
-                      }}
-                    >
-                      Login
-                    </button>
-                  </div>
-                </div>
-              )}
+              {/* Bottom Switch to Login */}
+              <div className="wb-footer-switch">
+                <span>Already have an account?</span>
+                <button
+                  type="button"
+                  className="wb-switch-link"
+                  onClick={() => {
+                    setTab('login');
+                    setLoginError('');
+                    setSignupError('');
+                  }}
+                >
+                  Login
+                </button>
+              </div>
             </div>
           )}
         </div>

@@ -15,7 +15,14 @@ const path = require('path');
 const Database = require('better-sqlite3');
 const { configureDb, getDbDir } = require('../src/db/connection');
 const { migrateOrgDb } = require('../src/db/migrate');
-const { INITIAL_DATA } = require('../src/services/mockData');
+const INITIAL_DATA = {
+  settings: [],
+  products: [],
+  customers: [],
+  documents: [],
+  document_items: [],
+  stock_movements: [],
+};
 const { rupeesToPaise } = require('../src/utils/money');
 
 function seedDemoDb(targetDbPath) {

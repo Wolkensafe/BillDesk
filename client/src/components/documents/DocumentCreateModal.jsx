@@ -260,12 +260,47 @@ export default function DocumentCreateModal({
     return { discount_amount: discAmt, line_total: net };
   }
 
+  function mergeIntoExistingRow(rows, sourceIndex, product) {
+    const existingIndex = rows.findIndex(
+      (row, i) => i !== sourceIndex && row.product_id && row.product_id === product.product_id
+    );
+    if (existingIndex === -1) return null;
+
+    const next = [...rows];
+    const existing = next[existingIndex];
+    const addedQty = parseFloat(next[sourceIndex]?.qty) || 1;
+    const newQty = (parseFloat(existing.qty) || 0) + addedQty;
+    const price = parseFloat(existing.unit_price) || 0;
+    const discPct = parseFloat(existing.discount_pct) || 0;
+    const { discount_amount, line_total } = computeItemAmounts(newQty, price, discPct);
+
+    next[existingIndex] = {
+      ...existing,
+      qty: newQty,
+      stock_qty: product.stock_qty !== undefined ? product.stock_qty : existing.stock_qty,
+      discount_amount,
+      line_total,
+    };
+
+    const filtered = next.filter((_, i) => i !== sourceIndex);
+    return ensureTrailingEmptyRow(filtered);
+  }
+
   function handleProductSelect(index, selectedProduct) {
+    const merged = mergeIntoExistingRow(items, index, selectedProduct);
+    if (merged) {
+      setItems(merged);
+      return;
+    }
+
     const updated = [...items];
     const qty = updated[index].qty || 1;
     const price = selectedProduct.price !== undefined ? parseFloat(selectedProduct.price) : 0;
     const gst = selectedProduct.gst_rate !== undefined ? parseFloat(selectedProduct.gst_rate) : 18;
-    const discPct = parseFloat(updated[index].discount_pct) || 0;
+    const discPct =
+      selectedProduct.discount_pct !== undefined
+        ? Math.min(100, Math.max(0, parseFloat(selectedProduct.discount_pct) || 0))
+        : (parseFloat(updated[index].discount_pct) || 0);
     const { discount_amount, line_total } = computeItemAmounts(qty, price, discPct);
 
     updated[index] = {
@@ -295,16 +330,28 @@ export default function DocumentCreateModal({
       const q = String(value || '').trim().toLowerCase();
       const matched = products.find(p => p.name.toLowerCase() === q || p.product_id.toLowerCase() === q);
       if (matched) {
-        item.product_id = matched.product_id;
-        item.description = matched.description || matched.name;
-        item.hsn_code = matched.hsn_code || '';
-        item.unit = matched.unit || 'unit';
-        item.unit_price = parseFloat(matched.price) || 0;
-        item.gst_rate = matched.gst_rate !== undefined ? parseFloat(matched.gst_rate) : 18;
-        item.stock_qty = matched.stock_qty;
-        const amounts = computeItemAmounts(item.qty || 1, item.unit_price, item.discount_pct);
-        item.discount_amount = amounts.discount_amount;
-        item.line_total = amounts.line_total;
+        const outOfStock = (docType === 'INVOICE' || docType === 'MEMO') && (parseFloat(matched.stock_qty) || 0) <= 0;
+        if (!outOfStock) {
+          const merged = mergeIntoExistingRow(items, index, matched);
+          if (merged) {
+            setItems(merged);
+            return;
+          }
+          item.product_id = matched.product_id;
+          item.description = matched.description || matched.name;
+          item.hsn_code = matched.hsn_code || '';
+          item.unit = matched.unit || 'unit';
+          item.unit_price = parseFloat(matched.price) || 0;
+          item.gst_rate = matched.gst_rate !== undefined ? parseFloat(matched.gst_rate) : 18;
+          item.discount_pct =
+            matched.discount_pct !== undefined
+              ? Math.min(100, Math.max(0, parseFloat(matched.discount_pct) || 0))
+              : (parseFloat(item.discount_pct) || 0);
+          item.stock_qty = matched.stock_qty;
+          const amounts = computeItemAmounts(item.qty || 1, item.unit_price, item.discount_pct);
+          item.discount_amount = amounts.discount_amount;
+          item.line_total = amounts.line_total;
+        }
       }
     }
 
@@ -441,6 +488,14 @@ export default function DocumentCreateModal({
           showError(`Insufficient stock for "${product.name}". Available: ${availableQty}, requested: ${requestedQty}.`);
           return;
         }
+      }
+    }
+
+    for (const item of validItems) {
+      const disc = parseFloat(item.discount_pct) || 0;
+      if (disc < 0 || disc > 100) {
+        showError(`Discount for "${item.product_name || 'item'}" must be between 0% and 100%.`);
+        return;
       }
     }
 
@@ -732,9 +787,6 @@ export default function DocumentCreateModal({
               <span style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--color-primary)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
                 2. Items From Inventory
               </span>
-              <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginLeft: '8px' }}>
-                (Product Name, Description & HSN are read-only from inventory)
-              </span>
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', background: '#f8fafc', padding: '6px 10px', borderRadius: 'var(--radius-md)', border: '1px solid var(--border-light)' }}>
@@ -852,6 +904,12 @@ export default function DocumentCreateModal({
                           placeholder="Pick product from inventory..."
                           displayKey="name"
                           secondaryKey="product_id"
+                          isOptionDisabled={
+                            docType === 'INVOICE' || docType === 'MEMO'
+                              ? (prod) => (parseFloat(prod.stock_qty) || 0) <= 0
+                              : undefined
+                          }
+                          disabledLabel="Out of Stock"
                         />
                         {item.description && (
                           <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '4px', fontStyle: 'italic', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -990,14 +1048,8 @@ export default function DocumentCreateModal({
 
         {/* SECTION 4: GST SUMMARY & TOTALS */}
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.5rem', background: '#f8fafc', padding: '1.25rem', borderRadius: 'var(--radius-lg)', border: '1px solid var(--border-light)' }}>
-          <div>
-            <div style={{ fontSize: '0.825rem', fontWeight: 600, color: '#334155' }}>
-              Product-wise Discounting
-            </div>
-            <p style={{ fontSize: '0.775rem', color: 'var(--text-muted)', marginTop: '2px', marginBottom: 0 }}>
-              Set individual discounts per row or use Select All above to apply a discount to multiple items.
-            </p>
-            <div style={{ marginTop: '0.85rem', fontSize: '0.8rem', color: '#64748b' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
+            <div style={{ fontSize: '0.8rem', color: '#64748b' }}>
               <strong>Tax Mode:</strong> {isInterState ? 'Inter-State (IGST)' : 'Intra-State (CGST + SGST)'}
               <div style={{ marginTop: '2px' }}>
                 State: <em>{placeOfSupply}</em> (Origin: <em>{settings?.org_state || 'Delhi'}</em>)

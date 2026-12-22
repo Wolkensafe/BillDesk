@@ -42,3 +42,5 @@ server/data/
 server/test/.tmp-test-dbs/
 supabase/.temp/
 
+.vercel
+.env*

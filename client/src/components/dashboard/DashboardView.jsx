@@ -247,7 +247,7 @@ export default function DashboardView({
               >
                 <AlertTriangle size={18} color="var(--color-danger)" aria-hidden="true" />
               </h2>
-              <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Inventory Alert</p>
+              <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>Restock Alert</p>
             </div>
             <button
               className="btn btn-secondary btn-sm"
@@ -266,7 +266,7 @@ export default function DashboardView({
               </div>
             </div>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
               {lowStockAlertList.map((p) => (
                 <div
                   key={p.product_id}
@@ -274,27 +274,19 @@ export default function DashboardView({
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'space-between',
-                    padding: '0.85rem 1rem',
-                    background: '#fff1f2',
-                    borderRadius: 'var(--radius-md)',
-                    border: '1px solid #fecdd3',
-                    borderLeft: '4px solid var(--color-danger)',
+                    padding: '0.75rem 0.25rem',
+                    background: 'transparent',
+                    border: 'none',
                   }}
                 >
                   <div>
                     <div style={{ fontWeight: 700, fontSize: '0.9rem' }}>{p.name}</div>
-                    <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '2px' }}>
-                      ID: <span style={{ fontFamily: 'monospace', fontWeight: 600 }}>{p.product_id}</span> • Min: {p.min_stock} {p.unit}
-                    </div>
                   </div>
 
                   <div style={{ textAlign: 'right' }}>
                     <div style={{ fontSize: '1.1rem', fontWeight: 800, color: 'var(--color-danger)' }}>
                       {p.stock_qty} <span style={{ fontSize: '0.8rem', fontWeight: 600 }}>{p.unit}</span>
                     </div>
-                    <span className="badge badge-low" style={{ fontSize: '0.65rem', marginTop: '2px' }}>
-                      Restock Alert
-                    </span>
                   </div>
                 </div>
               ))}

@@ -41,6 +41,16 @@ async function request(endpoint, options = {}) {
 
 export const api = {
   // Authentication & Organizations
+  sendOtp: (email) =>
+    request('/auth/send-otp', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    }),
+  verifyOtp: (email, otp, challengeToken = null) =>
+    request('/auth/verify-otp', {
+      method: 'POST',
+      body: JSON.stringify({ email, otp, ...(challengeToken ? { challengeToken } : {}) }),
+    }),
   signup: (data) =>
     request('/auth/signup', {
       method: 'POST',
@@ -58,9 +68,6 @@ export const api = {
     }),
   getMe: () => request('/auth/me'),
   getOrganizations: () => request('/auth/organizations'),
-  approveOrg: (token) => request(`/auth/approve?token=${encodeURIComponent(token)}`),
-  rejectOrg: (token, reason = '') =>
-    request(`/auth/reject?token=${encodeURIComponent(token)}${reason ? `&reason=${encodeURIComponent(reason)}` : ''}`),
 
   // Status & Health
   getStatus: () => request('/status'),
@@ -73,8 +80,9 @@ export const api = {
       body: JSON.stringify(settings),
     }),
 
-  // Dashboard
+  // Dashboard & Analytics
   getDashboard: () => request('/dashboard'),
+  getAnalytics: () => request('/analytics'),
 
   // Products
   getProducts: (q = '') =>

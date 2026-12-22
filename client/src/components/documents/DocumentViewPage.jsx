@@ -342,7 +342,10 @@ export default function DocumentViewPage({
             <tbody>
               {validItems.length > 0 ? (
                 validItems.map((item, idx) => {
-                  const lineTotal = item.line_total || (item.qty * item.unit_price) || 0;
+                  const lineTotal =
+                    item.line_total !== undefined && item.line_total !== null
+                      ? Number(item.line_total)
+                      : (item.qty * item.unit_price) || 0;
                   const itemGst = item.gst_rate !== undefined ? item.gst_rate : (doc.tax_pct || 0);
                   const itemTax = Math.round(lineTotal * (itemGst / 100) * 100) / 100;
                   const itemBase = Math.round((lineTotal - itemTax) * 100) / 100;
@@ -505,7 +508,10 @@ export default function DocumentViewPage({
                   doc.items
                     .filter((i) => i && (i.product_id || String(i.product_name || '').trim()) && (parseFloat(i.qty) || 0) > 0)
                     .map((item, idx) => {
-                    const lineTotal = item.line_total || (item.qty * item.unit_price) || 0;
+                    const lineTotal =
+                      item.line_total !== undefined && item.line_total !== null
+                        ? Number(item.line_total)
+                        : (item.qty * item.unit_price) || 0;
                     const itemGst = item.gst_rate !== undefined ? item.gst_rate : (doc.tax_pct || 18);
                     const itemTax = lineTotal * (itemGst / 100);
                     const itemBase = Math.round((lineTotal - itemTax) * 100) / 100;

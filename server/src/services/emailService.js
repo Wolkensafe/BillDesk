@@ -1,17 +1,26 @@
+'use strict';
+
+const crypto = require('crypto');
 const nodemailer = require('nodemailer');
+const { Resend } = require('resend');
 require('dotenv').config();
 
-const PROVISIONING_EMAIL = process.env.PROVISIONING_EMAIL || 'contact@wolkensafe.com';
-const ADMIN_EMAIL = (process.env.ADMIN_EMAIL && process.env.ADMIN_EMAIL.toLowerCase() !== 'wolkensafe@gmail.com')
-  ? process.env.ADMIN_EMAIL
-  : PROVISIONING_EMAIL;
-const APP_URL = process.env.APP_URL || 'http://localhost:3002';
-const API_URL = process.env.API_URL || 'http://localhost:5050';
+let resendClient = null;
+let smtpTransporter = null;
 
-let transporter = null;
+const MAX_RETRIES = 2;
 
-function getTransporter() {
-  if (transporter) return transporter;
+function getResendClient() {
+  if (resendClient) return resendClient;
+  const apiKey = process.env.RESEND_API_KEY;
+  if (apiKey && apiKey.trim()) {
+    resendClient = new Resend(apiKey.trim());
+  }
+  return resendClient;
+}
+
+function getSmtpTransporter() {
+  if (smtpTransporter) return smtpTransporter;
 
   const host = process.env.SMTP_HOST || 'smtp.gmail.com';
   const port = parseInt(process.env.SMTP_PORT || '587', 10);
@@ -19,7 +28,7 @@ function getTransporter() {
   const pass = process.env.SMTP_PASS;
 
   if (user && pass) {
-    transporter = nodemailer.createTransport({
+    smtpTransporter = nodemailer.createTransport({
       host,
       port,
       secure: port === 465,
@@ -27,183 +36,171 @@ function getTransporter() {
     });
   }
 
-  return transporter;
+  return smtpTransporter;
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isRetryableStatus(statusCode) {
+  return statusCode === 429 || (statusCode >= 500 && statusCode < 600);
 }
 
 /**
- * Send organization signup approval request to admin (contact@wolkensafe.com)
- * Format:
- *   Hey
- *   Mr. [User Name] from [Organization Name] wants to join Bill desk.
- *   [Approve button] , [Reject button]
- *   Thanks
- *   Team WolkenSafe
+ * Send email via Resend with idempotency key and backoff retries for 429 / 5xx / network errors.
  */
-async function sendApprovalRequestEmail(org) {
-  const approveUrl = `${API_URL}/api/auth/approve?token=${encodeURIComponent(org.approvalToken)}`;
-  const rejectUrl = `${API_URL}/api/auth/reject?token=${encodeURIComponent(org.approvalToken)}`;
+async function sendWithResend({ to, subject, html, text, idempotencyKey }) {
+  const client = getResendClient();
+  if (!client) return null;
 
-  const userName = org.contactName || org.username || org.userId || 'User';
-  const orgName = org.orgName || 'Organization';
+  const from =
+    process.env.RESEND_FROM ||
+    process.env.EMAIL_FROM ||
+    'BillDesk <no-reply@wolkensafe.com>';
 
-  const subject = `🔔 [BillDesk] Join Request: Mr. ${userName} from ${orgName}`;
-
-  const text = `Hey
-
-Mr. ${userName} from ${orgName} wants to join Bill desk.
-
-Approve: ${approveUrl}
-Reject: ${rejectUrl}
-
-Thanks
-Team WolkenSafe`;
-
-  const html = `
-    <div style="font-family: Arial, sans-serif; max-width: 540px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 8px; background-color: #ffffff; color: #1e293b; line-height: 1.6;">
-      <p style="font-size: 16px; margin: 0 0 16px 0;">Hey</p>
-      <p style="font-size: 16px; margin: 0 0 24px 0;">
-        Mr. <strong>${userName}</strong> from <strong>${orgName}</strong> wants to join Bill desk.
-      </p>
-
-      <div style="margin: 28px 0;">
-        <a href="${approveUrl}" style="background-color: #10b981; color: #ffffff; padding: 12px 28px; text-decoration: none; border-radius: 6px; font-weight: bold; font-size: 14px; display: inline-block; margin-right: 12px; box-shadow: 0 2px 4px rgba(16, 185, 129, 0.3);">
-          Approve
-        </a>
-        <a href="${rejectUrl}" style="background-color: #ef4444; color: #ffffff; padding: 12px 28px; text-decoration: none; border-radius: 6px; font-weight: bold; font-size: 14px; display: inline-block; box-shadow: 0 2px 4px rgba(239, 68, 68, 0.3);">
-          Reject
-        </a>
-      </div>
-
-      <div style="margin-top: 24px;">
-        <p style="margin: 0; font-size: 15px;">Thanks</p>
-        <p style="margin: 4px 0 0 0; font-size: 15px; font-weight: bold; color: #0f172a;">Team WolkenSafe</p>
-      </div>
-
-      <div style="margin-top: 24px; padding-top: 14px; border-top: 1px solid #f1f5f9; font-size: 12px; color: #94a3b8;">
-        <p style="margin: 0 0 4px 0;">Email: ${org.email || 'N/A'} | Phone: ${org.phone || 'N/A'} | Org ID: ${org.orgId || 'N/A'}</p>
-        <p style="margin: 4px 0 0 0;">Direct links: <a href="${approveUrl}" style="color: #10b981;">Approve</a> | <a href="${rejectUrl}" style="color: #ef4444;">Reject</a></p>
-      </div>
-    </div>
-  `;
-
-  return deliverEmail({
-    to: ADMIN_EMAIL,
-    subject,
-    html,
-    text,
-    action: 'APPROVAL_REQUEST',
-    metadata: { orgId: org.orgId, orgName, userName, approveUrl, rejectUrl },
-  });
-}
-
-/**
- * Send welcome & credentials email to the organization once approved
- */
-async function sendOrganizationApprovedEmail(org) {
-  const loginUrl = APP_URL;
-  const subject = `🎉 Welcome to BillDesk! Your Organization "${org.orgName}" is Approved`;
-  const html = `
-    <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 8px; background-color: #ffffff;">
-      <div style="text-align: center; padding-bottom: 20px; border-bottom: 2px solid #10b981;">
-        <h1 style="color: #1e293b; margin: 0; font-size: 24px;">Your Account is Ready!</h1>
-        <p style="color: #64748b; margin: 5px 0 0 0; font-size: 14px;">Your organization has been approved by the administrator.</p>
-      </div>
-
-      <div style="padding: 20px 0;">
-        <p style="font-size: 15px; color: #334155;">Hello <strong>${org.contactName || org.orgName}</strong>,</p>
-        <p style="font-size: 14px; color: #475569;">
-          Your organization <strong>${org.orgName}</strong> has been successfully approved and your database has been initialized!
-        </p>
-
-        <div style="background-color: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 18px; margin: 20px 0;">
-          <h4 style="margin: 0 0 12px 0; color: #0f172a; font-size: 15px;">Your Login Credentials:</h4>
-          <table style="width: 100%; border-collapse: collapse; font-size: 14px;">
-            <tr>
-              <td style="padding: 6px 0; color: #64748b; width: 140px;">User ID (Email):</td>
-              <td style="padding: 6px 0; font-weight: bold; color: #0f172a;">${org.email}</td>
-            </tr>
-            <tr>
-              <td style="padding: 6px 0; color: #64748b;">User ID (Phone):</td>
-              <td style="padding: 6px 0; font-weight: bold; color: #0f172a;">${org.phone}</td>
-            </tr>
-            <tr>
-              <td style="padding: 6px 0; color: #64748b;">Temporary Password:</td>
-              <td style="padding: 6px 0; font-family: monospace; font-size: 16px; font-weight: bold; color: #2563eb;">admin123</td>
-            </tr>
-          </table>
-        </div>
-
-        <div style="background-color: #fef3c7; border-left: 4px solid #f59e0b; padding: 12px 16px; border-radius: 4px; margin-bottom: 24px;">
-          <p style="margin: 0; color: #92400e; font-size: 13px;">
-            ⚠️ <strong>Security Note:</strong> You will be prompted to set a new password on your first login.
-          </p>
-        </div>
-
-        <div style="text-align: center; margin: 30px 0;">
-          <a href="${loginUrl}" style="background-color: #2563eb; color: white; padding: 12px 32px; text-decoration: none; border-radius: 6px; font-weight: bold; font-size: 15px; display: inline-block;">
-            🚀 Login to BillDesk
-          </a>
-        </div>
-      </div>
-
-      <div style="border-top: 1px solid #e2e8f0; padding-top: 16px; font-size: 12px; color: #94a3b8; text-align: center;">
-        Need help? Contact support or reply directly to this email.
-      </div>
-    </div>
-  `;
-
-  return deliverEmail({
-    to: org.email,
-    subject,
-    html,
-    action: 'APPROVAL_CONFIRMATION',
-    metadata: { orgId: org.orgId, email: org.email },
-  });
-}
-
-/**
- * Deliver email via SMTP if configured, or print formatted preview in console
- */
-async function deliverEmail({ to, subject, html, text, action, metadata }) {
-  const client = getTransporter();
-
-  console.log(`\n======================================================`);
-  console.log(`📧 [EMAIL NOTIFICATION] -> ${to}`);
-  console.log(`📌 Subject: ${subject}`);
-  if (text) {
-    console.log(`📄 Message:\n${text}`);
-  }
-  if (metadata && metadata.approveUrl) {
-    console.log(`🔗 1-Click Approve Link:\n👉 ${metadata.approveUrl}`);
-  }
-  if (metadata && metadata.rejectUrl) {
-    console.log(`🔗 1-Click Reject Link:\n👉 ${metadata.rejectUrl}`);
-  }
-  console.log(`======================================================\n`);
-
-  if (client) {
+  for (let attempt = 0; attempt <= MAX_RETRIES; attempt += 1) {
     try {
-      const from = process.env.SMTP_FROM || `"BillDesk" <${process.env.SMTP_USER}>`;
-      const info = await client.sendMail({ from, to, subject, html, text });
-      console.log(`✅ Real email delivered to ${to} (MessageId: ${info.messageId})`);
-      return { success: true, messageId: info.messageId, delivered: true };
+      const result = await client.emails.send(
+        { from, to, subject, html, text },
+        idempotencyKey ? { idempotencyKey } : undefined
+      );
+
+      if (!result?.error) {
+        return {
+          success: true,
+          provider: 'resend',
+          messageId: result?.data?.id || null,
+          delivered: true,
+        };
+      }
+
+      const status = result.error.statusCode;
+      if (!isRetryableStatus(status) || attempt === MAX_RETRIES) {
+        return {
+          success: true,
+          provider: 'resend',
+          delivered: false,
+          error: result.error.message || 'Resend delivery failed',
+          previewMode: true,
+        };
+      }
+
+      const retryAfterSec = parseInt(result.headers?.['retry-after'] || '0', 10);
+      const delayMs = retryAfterSec > 0 ? retryAfterSec * 1000 : 500 * Math.pow(2, attempt);
+      await sleep(delayMs);
     } catch (err) {
-      console.error(`⚠️ SMTP delivery failed: ${err.message}. (Preview logged above).`);
-      return { success: true, delivered: false, error: err.message, preview: true };
+      if (attempt === MAX_RETRIES) {
+        return {
+          success: true,
+          provider: 'resend',
+          delivered: false,
+          error: err.message || 'Resend network error',
+          previewMode: true,
+        };
+      }
+      await sleep(500 * Math.pow(2, attempt));
     }
   }
 
-  // Preview mode (no SMTP configured)
+  return { success: true, provider: 'resend', delivered: false, previewMode: true };
+}
+
+/**
+ * Send a 6-digit email verification OTP to a registering user
+ */
+async function sendOtpEmail(toEmail, otp) {
+  const subject = `${otp} is your BillDesk verification code`;
+  const text = `Your BillDesk email verification code is: ${otp}\n\nThis code expires in 10 minutes. If you did not request this, please ignore this email.`;
+  const html = `
+    <div style="font-family: Arial, sans-serif; max-width: 520px; margin: 0 auto; padding: 28px; border: 1px solid #e2e8f0; border-radius: 10px; background-color: #ffffff; color: #1e293b;">
+      <h2 style="margin: 0 0 8px 0; font-size: 20px; color: #0f172a;">Verify your email address</h2>
+      <p style="margin: 0 0 20px 0; font-size: 14px; color: #475569;">
+        Use the one-time password below to complete your BillDesk account registration:
+      </p>
+      <div style="background: #f1f5f9; border-radius: 8px; padding: 18px; text-align: center; margin-bottom: 20px;">
+        <span style="font-family: monospace; font-size: 32px; font-weight: 800; letter-spacing: 0.25em; color: #1d4ed8;">${otp}</span>
+      </div>
+      <p style="margin: 0; font-size: 13px; color: #64748b;">
+        This code expires in <strong>10 minutes</strong>. Do not share it with anyone.
+      </p>
+    </div>
+  `;
+
+  const idempotencyKey = `otp-${crypto
+    .createHash('sha256')
+    .update(`${toEmail}:${otp}:${Date.now()}`)
+    .digest('hex')
+    .slice(0, 24)}`;
+
+  return deliverEmail({
+    to: toEmail,
+    subject,
+    html,
+    text,
+    idempotencyKey,
+    otpPreview: process.env.NODE_ENV !== 'production' ? otp : undefined,
+  });
+}
+
+/**
+ * Deliver email via Resend (primary), SMTP (fallback), or console preview.
+ */
+async function deliverEmail({ to, subject, html, text, idempotencyKey, otpPreview }) {
+  console.log(`\n======================================================`);
+  console.log(`📧 [EMAIL NOTIFICATION] -> ${to}`);
+  console.log(`📌 Subject: ${subject}`);
+  if (otpPreview) {
+    console.log(`🔐 Dev OTP Preview: ${otpPreview}`);
+  } else if (text && process.env.NODE_ENV !== 'production') {
+    console.log(`📄 Message:\n${text}`);
+  }
+  console.log(`======================================================\n`);
+
+  // Skip live external network calls during automated test suites
+  if (process.env.SKIP_LIVE_EMAIL === 'true') {
+    return {
+      success: true,
+      delivered: false,
+      previewMode: true,
+      message: 'Live email skipped (SKIP_LIVE_EMAIL=true).',
+    };
+  }
+
+  // 1. Primary: Resend API
+  if (getResendClient()) {
+    const res = await sendWithResend({ to, subject, html, text, idempotencyKey });
+    if (res?.delivered) {
+      console.log(`✅ Email delivered via Resend to ${to} (Id: ${res.messageId})`);
+      return res;
+    }
+    console.warn(`⚠️ Resend delivery failed (${res?.error || 'unknown error'}).`);
+    return res;
+  }
+
+  // 2. Fallback: SMTP (if configured)
+  const smtp = getSmtpTransporter();
+  if (smtp) {
+    try {
+      const from = process.env.SMTP_FROM || `"BillDesk" <${process.env.SMTP_USER}>`;
+      const info = await smtp.sendMail({ from, to, subject, html, text });
+      console.log(`✅ Email delivered via SMTP to ${to} (MessageId: ${info.messageId})`);
+      return { success: true, provider: 'smtp', messageId: info.messageId, delivered: true };
+    } catch (err) {
+      console.error(`⚠️ SMTP delivery failed: ${err.message}.`);
+      return { success: true, provider: 'smtp', delivered: false, error: err.message, previewMode: true };
+    }
+  }
+
+  // 3. Preview mode (no email provider configured)
   return {
     success: true,
     delivered: false,
     previewMode: true,
-    message: `Preview logged to console. To send live emails, configure SMTP_USER & SMTP_PASS in server/.env`,
+    message: 'Preview logged to console. Configure RESEND_API_KEY in server/.env to send live emails.',
   };
 }
 
 module.exports = {
-  ADMIN_EMAIL,
-  sendApprovalRequestEmail,
-  sendOrganizationApprovedEmail,
+  sendOtpEmail,
 };

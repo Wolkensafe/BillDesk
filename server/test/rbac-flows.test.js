@@ -114,23 +114,26 @@ async function runTests() {
   // ─────────────────────────────────────────────────────────────
   // FLOW 1: New sign-up -> verify email -> becomes Admin of a new organization -> Dashboard
   // ─────────────────────────────────────────────────────────────
-  console.log('🔹 FLOW 1: New sign-up -> verify email -> Admin of new org');
+  console.log('🔹 FLOW 1: New sign-up -> verify email OTP -> Admin of new org');
   {
+    const otpService = require('../src/services/otpService');
+    const founderEmail = `founder_${timestamp}_${Math.floor(Math.random() * 10000)}@wolkensafe.com`;
+    const otpSend = await otpService.sendSignupOtp(founderEmail);
+    assert.ok(otpSend._devOtp, 'OTP generated');
+    const otpVerify = otpService.verifySignupOtp(founderEmail, otpSend._devOtp);
+    assert.ok(otpVerify.verificationToken, 'Verification token issued');
+
     const signupRes = await orgService.signupOrganization({
       username: `founder_${timestamp}`,
-      email: `founder_${timestamp}_${Math.floor(Math.random() * 10000)}@wolkensafe.com`,
+      email: founderEmail,
       phone: `+919${String(Date.now()).slice(-9)}`,
       orgName: `Founder Tech ${timestamp}`,
+      password: 'FounderPass#123',
+      verificationToken: otpVerify.verificationToken,
     });
 
     assert.strictEqual(signupRes.success, true);
-    assert.strictEqual(signupRes.status, 'PENDING_APPROVAL');
-    assert.ok(signupRes._devApprovalToken, 'Approval token generated');
-
-    // Admin verifies email / approves organization
-    const approvalRes = await orgService.approveOrganization(signupRes._devApprovalToken);
-    assert.strictEqual(approvalRes.success, true);
-    assert.strictEqual(approvalRes.org.status, 'APPROVED');
+    assert.strictEqual(signupRes.status, 'APPROVED');
 
     // Verify default roles seeded automatically
     const roles = rbacService.listRoles(signupRes.orgId);

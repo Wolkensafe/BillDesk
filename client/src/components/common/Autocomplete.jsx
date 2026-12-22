@@ -19,6 +19,8 @@ export default function Autocomplete({
   secondaryKey = 'product_id',
   filterKeys = ['name', 'product_id'],
   renderItem,
+  isOptionDisabled,
+  disabledLabel = 'Out of Stock',
 }) {
   const [isOpen, setIsOpen] = useState(false);
   const [highlightIndex, setHighlightIndex] = useState(0);
@@ -111,6 +113,7 @@ export default function Autocomplete({
   }
 
   function handleSelectItem(item) {
+    if (isOptionDisabled && isOptionDisabled(item)) return;
     onSelect(item);
     setIsOpen(false);
   }
@@ -121,15 +124,22 @@ export default function Autocomplete({
       className="autocomplete-popup"
       style={popupStyle}
     >
-      {filtered.slice(0, 10).map((item, index) => (
+      {filtered.slice(0, 10).map((item, index) => {
+        const disabled = Boolean(isOptionDisabled && isOptionDisabled(item));
+        return (
         <div
           key={item.product_id || item.customer_id || item.id || index}
-          className={`autocomplete-item ${index === highlightIndex ? 'highlighted' : ''}`}
+          className={`autocomplete-item ${!disabled && index === highlightIndex ? 'highlighted' : ''}`}
+          aria-disabled={disabled || undefined}
+          title={disabled ? disabledLabel : undefined}
+          style={disabled ? { opacity: 0.55, cursor: 'not-allowed', background: '#f8fafc' } : undefined}
           onMouseDown={(e) => {
             e.preventDefault();
-            handleSelectItem(item);
+            if (!disabled) handleSelectItem(item);
           }}
-          onMouseEnter={() => setHighlightIndex(index)}
+          onMouseEnter={() => {
+            if (!disabled) setHighlightIndex(index);
+          }}
         >
           {renderItem ? (
             renderItem(item)
@@ -145,18 +155,18 @@ export default function Autocomplete({
               </div>
               {item.price !== undefined && (
                 <div style={{ textAlign: 'right', flexShrink: 0, marginLeft: '12px' }}>
-                  <div style={{ fontWeight: 700, color: 'var(--color-primary)', fontSize: '0.875rem' }}>
+                  <div style={{ fontWeight: 700, color: disabled ? 'var(--text-muted)' : 'var(--color-primary)', fontSize: '0.875rem' }}>
                     {formatCurrency(item.price)}
                   </div>
                   {item.stock_qty !== undefined && (
                     <div
                       style={{
                         fontSize: '0.7rem',
-                        color: item.is_low_stock ? 'var(--color-danger)' : 'var(--color-success)',
+                        color: disabled || item.is_low_stock ? 'var(--color-danger)' : 'var(--color-success)',
                         fontWeight: 600,
                       }}
                     >
-                      Stock: {item.stock_qty} {item.unit || ''}
+                      {disabled ? disabledLabel : `Stock: ${item.stock_qty} ${item.unit || ''}`}
                     </div>
                   )}
                 </div>
@@ -164,7 +174,8 @@ export default function Autocomplete({
             </>
           )}
         </div>
-      ))}
+        );
+      })}
     </div>,
     document.body
   );

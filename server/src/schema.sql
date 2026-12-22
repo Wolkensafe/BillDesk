@@ -18,8 +18,9 @@ CREATE TABLE IF NOT EXISTS products (
   stock_qty   REAL NOT NULL DEFAULT 0,
   min_stock   REAL NOT NULL DEFAULT 0,
   description TEXT DEFAULT '',
-  hsn_code    TEXT DEFAULT '',
-  gst_rate    REAL NOT NULL DEFAULT 0,
+  hsn_code     TEXT DEFAULT '',
+  gst_rate     REAL NOT NULL DEFAULT 0,
+  discount_pct REAL NOT NULL DEFAULT 0,
   PRIMARY KEY (org_id, product_id)
 );
 

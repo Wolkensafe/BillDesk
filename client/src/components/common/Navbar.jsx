@@ -1,6 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
 import {
-  Layers,
   Building2,
   LogOut,
   LogIn,
@@ -130,16 +129,23 @@ export default function Navbar({
             style={{ cursor: onBrandClick ? 'pointer' : 'default' }}
             title="BillDesk Home"
           >
-            <Layers size={20} />
+            <svg width="24" height="24" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+              <path d="M4 13H11" stroke="white" strokeWidth="2.75" strokeLinecap="round" />
+              <path d="M2 18H13" stroke="white" strokeWidth="2.75" strokeLinecap="round" />
+              <path d="M5 23H10" stroke="white" strokeWidth="2.75" strokeLinecap="round" />
+              <rect x="14" y="6" width="17" height="24" rx="3.5" stroke="white" strokeWidth="2.75" fill="none" />
+              <line x1="18.5" y1="12" x2="26.5" y2="12" stroke="white" strokeWidth="2.2" strokeLinecap="round" />
+              <line x1="18.5" y1="17" x2="26.5" y2="17" stroke="white" strokeWidth="2.2" strokeLinecap="round" />
+              <line x1="18.5" y1="22" x2="23" y2="22" stroke="white" strokeWidth="2.2" strokeLinecap="round" />
+            </svg>
           </div>
 
           <div
             className="brand-title-box"
             onClick={onBrandClick}
-            style={{ cursor: onBrandClick ? 'pointer' : 'default' }}
+            style={{ cursor: onBrandClick ? 'pointer' : 'default', justifyContent: 'center' }}
           >
             <span className="top-brand-name">BillDesk</span>
-            <span className="top-brand-subtitle">Enterprise Invoicing</span>
           </div>
         </div>
 

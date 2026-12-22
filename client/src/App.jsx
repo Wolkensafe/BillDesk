@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import Navbar from './components/common/Navbar';
 import Sidebar from './components/common/Sidebar';
 import DashboardView from './components/dashboard/DashboardView';
+import AnalyticsView from './components/analytics/AnalyticsView';
 import DocumentListView from './components/documents/DocumentListView';
 import InventoryView from './components/inventory/InventoryView';
 import SettingsView from './components/settings/SettingsView';
@@ -12,7 +13,6 @@ import AuthPage from './components/auth/AuthPage';
 import OrgSelectionScreen from './components/auth/OrgSelectionScreen';
 import AccessDeniedView from './components/common/AccessDeniedView';
 import ChangePasswordModal from './components/auth/ChangePasswordModal';
-import AdminApprovalsModal from './components/auth/AdminApprovalsModal';
 import { api } from './api';
 import { createClient } from './utils/supabase/client';
 import { usePermissions } from './hooks/usePermissions';
@@ -57,8 +57,6 @@ export default function App() {
 
   // Modals state
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
-  const [isAdminApprovalsOpen, setIsAdminApprovalsOpen] = useState(false);
-  const [urlApprovalMessage, setUrlApprovalMessage] = useState(null);
 
   // Document View Page state
   const [viewingDocId, setViewingDocId] = useState(null);
@@ -117,29 +115,6 @@ export default function App() {
     handleTriggerRefresh();
   }
 
-  async function checkUrlApprovalToken() {
-    const params = new URLSearchParams(window.location.search);
-    const approveToken = params.get('approve_token');
-    if (approveToken) {
-      try {
-        const res = await api.approveOrg(approveToken);
-        if (res.success) {
-          setUrlApprovalMessage({
-            type: 'success',
-            text: `🎉 Organization "${res.org?.orgName}" approved! Login with default password: admin123`,
-          });
-          // Remove param from URL cleanly
-          window.history.replaceState({}, document.title, window.location.pathname);
-        }
-      } catch (err) {
-        setUrlApprovalMessage({
-          type: 'error',
-          text: `Approval failed: ${err.message}`,
-        });
-      }
-    }
-  }
-
   async function loadAppStatus() {
     try {
       const res = await api.getStatus();
@@ -161,7 +136,6 @@ export default function App() {
   useEffect(() => {
     loadAppStatus();
     loadDashboard();
-    checkUrlApprovalToken();
     loadPermissionsAndOrgs();
 
     // Supabase auth state listener & auto-refresher
@@ -171,7 +145,7 @@ export default function App() {
       const existingToken = localStorage.getItem('billdesk_auth_token');
       const existingUserStr = localStorage.getItem('billdesk_user');
       let existingUser = null;
-      try { existingUser = existingUserStr ? JSON.parse(existingUserStr) : null; } catch (_e) {}
+      try { existingUser = existingUserStr ? JSON.parse(existingUserStr) : null; } catch (_e) { }
       const isTeamMemberSession = Boolean(existingUser?.memberId || (existingToken && !existingToken.includes('.')));
 
       if (isTeamMemberSession) {
@@ -310,7 +284,7 @@ export default function App() {
     try {
       const supabase = createClient();
       supabase?.auth?.signOut();
-    } catch (_e) {}
+    } catch (_e) { }
 
     localStorage.removeItem('billdesk_auth_token');
     localStorage.removeItem('billdesk_org_id');
@@ -336,49 +310,14 @@ export default function App() {
 
   if (isAuthLanding) {
     return (
-      <>
-        {/* URL Approval Notification Banner */}
-        {urlApprovalMessage && (
-          <div
-            style={{
-              backgroundColor: urlApprovalMessage.type === 'success' ? '#064e3b' : '#7f1d1d',
-              borderBottom: `1px solid ${urlApprovalMessage.type === 'success' ? '#059669' : '#dc2626'}`,
-              color: '#ffffff',
-              padding: '12px 20px',
-              fontSize: '0.9rem',
-              fontWeight: 600,
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              position: 'sticky',
-              top: 0,
-              zIndex: 200,
-            }}
-          >
-            <span>{urlApprovalMessage.text}</span>
-            <button
-              onClick={() => setUrlApprovalMessage(null)}
-              style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#fff', fontWeight: 'bold' }}
-            >
-              ✕
-            </button>
-          </div>
-        )}
-        <AuthPage
-          initialTab={authPageInitialTab}
-          onLoginSuccess={handleLoginSuccess}
-          onBackToApp={() => {
-            setIsAuthPageOpen(false);
-            setIsGuestMode(true);
-          }}
-          onOpenAdminApprovals={() => setIsAdminApprovalsOpen(true)}
-        />
-        <AdminApprovalsModal
-          isOpen={isAdminApprovalsOpen}
-          onClose={() => setIsAdminApprovalsOpen(false)}
-          onActionCompleted={handleTriggerRefresh}
-        />
-      </>
+      <AuthPage
+        initialTab={authPageInitialTab}
+        onLoginSuccess={handleLoginSuccess}
+        onBackToApp={() => {
+          setIsAuthPageOpen(false);
+          setIsGuestMode(true);
+        }}
+      />
     );
   }
 
@@ -401,33 +340,6 @@ export default function App() {
 
   return (
     <div className="app-layout">
-      {/* URL Approval Notification Banner */}
-      {urlApprovalMessage && (
-        <div
-          style={{
-            backgroundColor: urlApprovalMessage.type === 'success' ? '#ecfdf5' : '#fef2f2',
-            borderBottom: `1px solid ${urlApprovalMessage.type === 'success' ? '#a7f3d0' : '#fecaca'}`,
-            color: urlApprovalMessage.type === 'success' ? '#065f46' : '#991b1b',
-            padding: '10px 20px',
-            fontSize: '0.9rem',
-            fontWeight: 600,
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            position: 'sticky',
-            top: 0,
-            zIndex: 100,
-          }}
-        >
-          <span>{urlApprovalMessage.text}</span>
-          <button
-            onClick={() => setUrlApprovalMessage(null)}
-            style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'inherit', fontWeight: 'bold' }}
-          >
-            ✕
-          </button>
-        </div>
-      )}
 
       {/* Top Ribbon Header: Only BillDesk branding on left, Org name & User Profile on right */}
       <Navbar
@@ -451,7 +363,6 @@ export default function App() {
           onOpenNewDoc={handleOpenCreate}
           systemStatus={systemStatus}
           onRefresh={handleTriggerRefresh}
-          onOpenAdminApprovals={() => setIsAdminApprovalsOpen(true)}
           mobileOpen={mobileSidebarOpen}
           onCloseMobile={() => setMobileSidebarOpen(false)}
           canDo={canDo}
@@ -469,7 +380,7 @@ export default function App() {
               refreshTrigger={refreshTrigger}
               canDo={canDo}
             />
-          ) : !canView(activeTab) ? (
+          ) : !canView(activeTab === 'analytics' ? 'dashboard' : activeTab) ? (
             <AccessDeniedView
               moduleName={activeTab}
               onBackToDashboard={() => {
@@ -488,6 +399,10 @@ export default function App() {
                   setActiveTab={handleTabChange}
                   canDo={canDo}
                 />
+              )}
+
+              {activeTab === 'analytics' && canView('dashboard') && (
+                <AnalyticsView refreshTrigger={refreshTrigger} />
               )}
 
               {activeTab === 'invoices' && canView('invoices') && (
@@ -555,10 +470,6 @@ export default function App() {
         isOpen={isAuthModalOpen}
         onClose={() => setIsAuthModalOpen(false)}
         onLoginSuccess={handleLoginSuccess}
-        onOpenAdminApprovals={() => {
-          setIsAuthModalOpen(false);
-          setIsAdminApprovalsOpen(true);
-        }}
       />
 
       {/* Mandatory First-Time Password Change Modal */}
@@ -567,13 +478,6 @@ export default function App() {
         user={currentUser || {}}
         onSuccess={handlePasswordChangeSuccess}
         onClose={handleDismissPasswordChange}
-      />
-
-      {/* Admin Organization Approvals Portal */}
-      <AdminApprovalsModal
-        isOpen={isAdminApprovalsOpen}
-        onClose={() => setIsAdminApprovalsOpen(false)}
-        onActionCompleted={handleTriggerRefresh}
       />
     </div>
   );

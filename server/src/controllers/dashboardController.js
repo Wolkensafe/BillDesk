@@ -1,4 +1,5 @@
 const dashboardService = require('../services/dashboardService');
+const analyticsService = require('../services/analyticsService');
 
 async function getDashboard(req, res, next) {
   try {
@@ -9,6 +10,16 @@ async function getDashboard(req, res, next) {
   }
 }
 
+async function getAnalytics(req, res, next) {
+  try {
+    const analytics = await analyticsService.getAnalyticsSummary();
+    res.json({ success: true, data: analytics });
+  } catch (err) {
+    next(err);
+  }
+}
+
 module.exports = {
   getDashboard,
+  getAnalytics,
 };

@@ -14,6 +14,12 @@ const isProd = process.env.NODE_ENV === 'production';
 const allowedOrigins = process.env.CORS_ORIGINS
   ? process.env.CORS_ORIGINS.split(',').map((o) => o.trim()).filter(Boolean)
   : [];
+if (process.env.VERCEL_URL) {
+  allowedOrigins.push(`https://${process.env.VERCEL_URL}`);
+}
+if (process.env.VERCEL_PROJECT_PRODUCTION_URL) {
+  allowedOrigins.push(`https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`);
+}
 
 app.use(
   cors({
@@ -57,11 +63,15 @@ app.get('/', (req, res) => {
 // Global Error Handler
 app.use(errorHandler);
 
-// Start server
-app.listen(PORT, () => {
-  console.log(`\n===========================================`);
-  console.log(`🚀 BillDesk API server running on port ${PORT}`);
-  console.log(`📊 Mode: SQLite (Local billdesk.db)`);
-  console.log(`📡 URL: http://localhost:${PORT}`);
-  console.log(`===========================================\n`);
-});
+// Start server only when executed directly (Vercel imports `app`)
+if (require.main === module) {
+  app.listen(PORT, () => {
+    console.log(`\n===========================================`);
+    console.log(`🚀 BillDesk API server running on port ${PORT}`);
+    console.log(`📊 Mode: SQLite (Local billdesk.db)`);
+    console.log(`📡 URL: http://localhost:${PORT}`);
+    console.log(`===========================================\n`);
+  });
+}
+
+module.exports = app;

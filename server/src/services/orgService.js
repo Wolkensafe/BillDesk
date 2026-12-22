@@ -11,7 +11,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const db = require('../db');
-const emailService = require('./emailService');
+const otpService = require('./otpService');
 const { hashPassword, verifyPassword, needsRehash } = require('../utils/password');
 
 const DATA_DIR = path.resolve(__dirname, '../../data');
@@ -116,13 +116,21 @@ function migrateFromJsonIfNeeded() {
 // Run migration on startup
 migrateFromJsonIfNeeded();
 
+function httpError(message, statusCode) {
+  const err = new Error(message);
+  err.statusCode = statusCode;
+  return err;
+}
+
 /**
- * Register a new organization (Pending Approval)
+ * Register a new organization (requires verified email OTP token; active immediately)
  */
 async function signupOrganization({
   username,
   email,
   phone,
+  password,
+  verificationToken,
   logo = '',
   orgName = '',
   contactName = '',
@@ -134,12 +142,19 @@ async function signupOrganization({
   const cleanEmail = String(email || '').trim().toLowerCase();
   const cleanPhone = String(phone || '').replace(/[^\d+]/g, '').trim();
   const cleanLogo = String(logo || '').trim();
+  const cleanPassword = String(password || '');
 
   if (!cleanUsername && !cleanOrgName) {
-    throw new Error('Username or Organization name is required.');
+    throw httpError('Username or Organization name is required.', 400);
   }
   if (!cleanEmail || !cleanPhone) {
-    throw new Error('Email address and phone number are required.');
+    throw httpError('Email address and phone number are required.', 400);
+  }
+  if (!cleanPassword || cleanPassword.length < 6) {
+    throw httpError('Password must be at least 6 characters.', 400);
+  }
+  if (!otpService.validateVerificationToken(cleanEmail, verificationToken)) {
+    throw httpError('Email verification is required or has expired. Please verify your email with OTP first.', 400);
   }
 
   // Check for duplicates
@@ -152,17 +167,13 @@ async function signupOrganization({
   });
 
   if (existing) {
-    if (existing.status === 'PENDING_APPROVAL') {
-      throw new Error('An organization with this username, email or phone is already pending administrator approval.');
-    }
-    throw new Error('An organization with this username, email or phone is already registered.');
+    throw httpError('An organization with this username, email or phone is already registered.', 409);
   }
 
-  // Generate a distinct, clean, and unique Organization ID at signup
   const orgSlug = cleanOrgName.replace(/[^a-zA-Z0-9]/g, '').slice(0, 4).toUpperCase() || 'ORG';
-  const orgRandomSuffix = crypto.randomBytes(3).toString('hex').toUpperCase();
   const orgId = `org_${orgSlug.toLowerCase()}_${Date.now()}`;
-  const approvalToken = crypto.randomBytes(24).toString('hex');
+  const nowIso = new Date().toISOString();
+  const sessionToken = crypto.randomBytes(32).toString('hex');
 
   const newOrg = {
     orgId,
@@ -174,110 +185,54 @@ async function signupOrganization({
     logo: cleanLogo,
     address: String(address || '').trim(),
     gstin: String(gstin || '').trim(),
-    status: 'PENDING_APPROVAL',
-    approvalToken,
-    createdAt: new Date().toISOString(),
-    approvedAt: null,
+    status: 'APPROVED',
+    approvalToken: null,
+    createdAt: nowIso,
+    approvedAt: nowIso,
     spreadsheetId: null,
     userId: cleanUsername || cleanEmail,
     phoneAlias: cleanPhone,
-    passwordHash: hashPassword('admin123'),
-    mustChangePassword: true,
+    passwordHash: hashPassword(cleanPassword),
+    mustChangePassword: false,
+    currentSessionToken: sessionToken,
   };
 
   saveOrg(newOrg);
 
-  // Send approval email to admin
-  const emailResult = await emailService.sendApprovalRequestEmail(newOrg);
+  const rbacService = require('./rbacService');
+  try {
+    rbacService.seedDefaultRoles(newOrg.orgId);
+  } catch (err) {
+    console.warn('[signupOrganization] Could not seed roles:', err.message);
+  }
+  const ownerPermissions = rbacService.getMemberPermissions(newOrg.orgId, null);
+  const userOrgs = getUserOrganizations(newOrg.email);
 
   return {
     success: true,
-    message: `Registration submitted successfully. Approval request sent to administrator (${emailService.ADMIN_EMAIL}).`,
+    message: 'Account created successfully.',
     orgId: newOrg.orgId,
     orgName: newOrg.orgName,
     username: newOrg.username,
+    email: newOrg.email,
     logo: newOrg.logo,
     status: newOrg.status,
-    emailResult,
-    _devApprovalToken: approvalToken,
-  };
-}
-
-/**
- * Approve organization using approval token
- */
-async function approveOrganization(token) {
-  if (!token) {
-    throw new Error('Approval token is required.');
-  }
-
-  const orgs = getAllOrgs();
-  const org = orgs.find((o) => o.approvalToken === token);
-  if (!org) {
-    throw new Error('Invalid or expired approval token.');
-  }
-
-  if (org.status === 'APPROVED') {
-    return {
-      success: true,
-      alreadyApproved: true,
-      message: 'Organization has already been approved.',
-      org: sanitizeOrg(org),
-    };
-  }
-
-  // 1. Activate organization
-  org.status = 'APPROVED';
-  org.approvedAt = new Date().toISOString();
-  org.passwordHash = hashPassword('admin123');
-  org.mustChangePassword = true;
-
-  saveOrg(org);
-
-  // 2. Seed default RBAC roles for this organization
-  try {
-    const rbacService = require('./rbacService');
-    rbacService.seedDefaultRoles(org.orgId);
-  } catch (err) {
-    console.warn('[approveOrganization] Could not seed roles:', err.message);
-  }
-
-  // 3. Send welcome & credentials email
-  await emailService.sendOrganizationApprovedEmail(org);
-
-  return {
-    success: true,
-    message: `Organization "${org.orgName}" has been successfully approved!`,
-    org: sanitizeOrg(org),
-    credentials: {
-      userId: org.email,
-      phoneUserId: org.phone,
-      defaultPassword: 'admin123',
-      mustChangePassword: true,
+    data: {
+      token: sessionToken,
+      user: {
+        userId: newOrg.username || newOrg.email,
+        username: newOrg.username || newOrg.contactName || '',
+        phone: newOrg.phone,
+        contactName: newOrg.contactName || newOrg.username,
+        email: newOrg.email,
+        logo: newOrg.logo || '',
+        role: 'owner',
+      },
+      org: sanitizeOrg(newOrg),
+      userOrganizations: userOrgs,
+      permissions: ownerPermissions,
+      mustChangePassword: false,
     },
-  };
-}
-
-/**
- * Reject organization using approval token
- */
-async function rejectOrganization(token, reason = 'Registration request declined') {
-  const orgs = getAllOrgs();
-  const org = orgs.find((o) => o.approvalToken === token);
-  if (!org) {
-    throw new Error('Invalid or expired approval token.');
-  }
-
-  org.status = 'REJECTED';
-  org.rejectedAt = new Date().toISOString();
-  org.rejectionReason = reason;
-
-  saveOrg(org);
-
-  return {
-    success: true,
-    message: `Organization "${org.orgName}" has been rejected.`,
-    org: sanitizeOrg(org),
   };
 }
 
@@ -333,15 +288,11 @@ async function login({ userId, password }) {
   });
 
   if (!org) {
-    throw new Error('Invalid User ID or Password.');
-  }
-
-  if (org.status === 'PENDING_APPROVAL') {
-    throw new Error(`Your organization registration is currently pending administrator approval (${emailService.ADMIN_EMAIL}). You will receive your login details once approved.`);
+    throw httpError('Invalid User ID or Password.', 401);
   }
 
   if (org.status === 'REJECTED') {
-    throw new Error(`Your organization registration was not approved. Please contact ${emailService.ADMIN_EMAIL}.`);
+    throw httpError('Your organization account is disabled. Please contact support.', 403);
   }
 
   const isValidPassword =
@@ -349,7 +300,7 @@ async function login({ userId, password }) {
     (org.mustChangePassword && password === 'admin123');
 
   if (!isValidPassword) {
-    throw new Error('Invalid User ID or Password.');
+    throw httpError('Invalid User ID or Password.', 401);
   }
 
   // Transparently upgrade legacy SHA-256 hash to per-user salted scrypt
@@ -590,8 +541,6 @@ function getUserOrganizations(emailOrPhone) {
 
 module.exports = {
   signupOrganization,
-  approveOrganization,
-  rejectOrganization,
   login,
   changePassword,
   findByToken,

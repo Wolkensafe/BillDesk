@@ -620,6 +620,10 @@ DROP POLICY IF EXISTS "settings_select" ON public.settings;
 CREATE POLICY "settings_select" ON public.settings FOR SELECT TO authenticated
   USING (has_permission(organization_id, 'settings', 'view'));
 
+DROP POLICY IF EXISTS "settings_insert" ON public.settings;
+CREATE POLICY "settings_insert" ON public.settings FOR INSERT TO authenticated
+  WITH CHECK (has_permission(organization_id, 'settings', 'manage_organization'));
+
 DROP POLICY IF EXISTS "settings_update" ON public.settings;
 CREATE POLICY "settings_update" ON public.settings FOR UPDATE TO authenticated
   USING (has_permission(organization_id, 'settings', 'manage_organization'))

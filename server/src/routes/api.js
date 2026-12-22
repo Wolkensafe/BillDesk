@@ -8,7 +8,6 @@ const customerController = require('../controllers/customerController');
 const documentController = require('../controllers/documentController');
 const dashboardController = require('../controllers/dashboardController');
 const settingsController = require('../controllers/settingsController');
-const authNotifyController = require('../controllers/authNotifyController');
 const teamController = require('../controllers/teamController');
 const supabaseAuth = require('../middlewares/supabaseAuth');
 const requirePermission = require('../middlewares/requirePermission');
@@ -19,16 +18,12 @@ const authRateLimiter = createRateLimiter({ windowMs: 15 * 60 * 1000, maxRequest
 // Status & Health (always public)
 router.get('/status', statusController.getStatus);
 
-// Public Auth & Admin Approval Endpoints (rate-limited)
+// Public Auth & Email OTP Verification Endpoints (rate-limited)
+router.post('/auth/send-otp', authRateLimiter, authController.sendOtp);
+router.post('/auth/verify-otp', authRateLimiter, authController.verifyOtp);
 router.post('/auth/signup', authRateLimiter, authController.signup);
 router.post('/auth/login', authRateLimiter, authController.login);
-router.get('/auth/approve', authController.approve);
-router.get('/auth/reject', authController.reject);
 router.get('/auth/me', authController.getMe);
-
-// Public: signup notification — fires provisioning email to admin
-// Must be BEFORE supabaseAuth middleware so unauthenticated users can call it
-router.post('/auth/notify-signup', authRateLimiter, authNotifyController.notifySignup);
 
 // Supabase Authentication & Tenant Middleware (attaches req.orgId, req.permissions)
 router.use(supabaseAuth);
@@ -46,8 +41,9 @@ router.get('/auth/module-registry', teamController.getModuleRegistry);
 router.get('/settings', requirePermission('settings', 'view'), settingsController.getSettings);
 router.put('/settings', requirePermission('settings', 'manage_organization'), settingsController.updateSettings);
 
-// ── Dashboard ─────────────────────────────────────────────────
+// ── Dashboard & Analytics ─────────────────────────────────────
 router.get('/dashboard', requirePermission('dashboard', 'view'), dashboardController.getDashboard);
+router.get('/analytics', requirePermission('dashboard', 'view'), dashboardController.getAnalytics);
 
 // ── Products & Inventory ──────────────────────────────────────
 router.get('/products', requirePermission('inventory', 'view'), productController.getProducts);

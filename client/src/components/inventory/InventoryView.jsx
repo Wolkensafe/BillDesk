@@ -19,12 +19,12 @@ export default function InventoryView({ refreshTrigger, canDo = () => true }) {
   const [loading, setLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTab, setActiveTab] = useState('products'); // 'products' or 'movements'
-  const [quickLoadingId, setQuickLoadingId] = useState(null);
 
   // Form Modal state (Add or Edit)
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [formMode, setFormMode] = useState('add'); // 'add' or 'edit'
   const [editingId, setEditingId] = useState(null);
+  const [matchedExisting, setMatchedExisting] = useState(null);
   const [formData, setFormData] = useState({
     product_id: '',
     name: '',
@@ -35,6 +35,7 @@ export default function InventoryView({ refreshTrigger, canDo = () => true }) {
     description: '',
     hsn_code: '',
     gst_rate: '18',
+    discount_pct: '0',
   });
   const [formError, setFormError] = useState(null);
   const [submitting, setSubmitting] = useState(false);
@@ -76,6 +77,7 @@ export default function InventoryView({ refreshTrigger, canDo = () => true }) {
   function handleOpenAdd() {
     setFormMode('add');
     setEditingId(null);
+    setMatchedExisting(null);
     setFormData({
       product_id: '',
       name: '',
@@ -86,6 +88,7 @@ export default function InventoryView({ refreshTrigger, canDo = () => true }) {
       description: '',
       hsn_code: '',
       gst_rate: '18',
+      discount_pct: '0',
     });
     setFormError(null);
     setIsFormOpen(true);
@@ -94,6 +97,7 @@ export default function InventoryView({ refreshTrigger, canDo = () => true }) {
   function handleOpenEdit(product) {
     setFormMode('edit');
     setEditingId(product.product_id);
+    setMatchedExisting(null);
     setFormData({
       product_id: product.product_id,
       name: product.name,
@@ -104,9 +108,68 @@ export default function InventoryView({ refreshTrigger, canDo = () => true }) {
       description: product.description || '',
       hsn_code: product.hsn_code || '',
       gst_rate: product.gst_rate !== undefined ? product.gst_rate : '18',
+      discount_pct: product.discount_pct !== undefined ? product.discount_pct : '0',
     });
     setFormError(null);
     setIsFormOpen(true);
+  }
+
+  function applyMatchedProduct(found, typedId) {
+    setMatchedExisting(found);
+    setFormData((prev) => ({
+      ...prev,
+      product_id: typedId !== undefined ? typedId : prev.product_id,
+      name: found.name || '',
+      unit: found.unit || 'pcs',
+      price: found.price !== undefined ? found.price : '',
+      min_stock: found.min_stock !== undefined ? found.min_stock : '10',
+      description: found.description || '',
+      hsn_code: found.hsn_code || '',
+      gst_rate: found.gst_rate !== undefined ? String(found.gst_rate) : '18',
+      discount_pct: found.discount_pct !== undefined ? String(found.discount_pct) : '0',
+    }));
+  }
+
+  function handleProductIdChange(value) {
+    if (formMode !== 'add') return;
+    const trimmed = value.trim().toLowerCase();
+    const found = trimmed
+      ? products.find((p) => p.product_id.toLowerCase() === trimmed)
+      : null;
+
+    if (found) {
+      applyMatchedProduct(found, value);
+    } else if (matchedExisting) {
+      setMatchedExisting(null);
+      setFormData({
+        product_id: value,
+        name: '',
+        unit: 'pcs',
+        price: '',
+        stock_qty: '',
+        min_stock: '10',
+        description: '',
+        hsn_code: '',
+        gst_rate: '18',
+        discount_pct: '0',
+      });
+    } else {
+      setFormData((prev) => ({ ...prev, product_id: value }));
+    }
+  }
+
+  async function handleProductIdBlur() {
+    if (formMode !== 'add' || matchedExisting) return;
+    const trimmed = formData.product_id.trim();
+    if (!trimmed) return;
+    try {
+      const res = await api.getProduct(trimmed);
+      if (res && res.success && res.data) {
+        applyMatchedProduct(res.data, trimmed);
+      }
+    } catch (_err) {
+      // Not found — user is creating a new product
+    }
   }
 
   async function handleSaveProduct(e) {
@@ -118,17 +181,32 @@ export default function InventoryView({ refreshTrigger, canDo = () => true }) {
       return;
     }
 
+    const parsedPrice = parseFloat(formData.price) || 0;
+    const parsedStock = parseFloat(formData.stock_qty) || 0;
+    const parsedMinStock = parseFloat(formData.min_stock) || 0;
+    const parsedDiscount = parseFloat(formData.discount_pct) || 0;
+
+    if (parsedPrice < 0 || parsedStock < 0 || parsedMinStock < 0) {
+      setFormError('Price, Stock Quantity, and Min Stock Threshold cannot be negative.');
+      return;
+    }
+    if (parsedDiscount < 0 || parsedDiscount > 100) {
+      setFormError('Discount (%) must be between 0 and 100.');
+      return;
+    }
+
     setSubmitting(true);
     try {
       const payload = {
         name: formData.name.trim(),
         unit: formData.unit.trim(),
-        price: parseFloat(formData.price) || 0,
-        stock_qty: parseFloat(formData.stock_qty) || 0,
-        min_stock: parseFloat(formData.min_stock) || 0,
+        price: parsedPrice,
+        stock_qty: parsedStock,
+        min_stock: parsedMinStock,
         description: formData.description.trim(),
         hsn_code: formData.hsn_code.trim(),
         gst_rate: parseFloat(formData.gst_rate) || 0,
+        discount_pct: Math.round(parsedDiscount * 100) / 100,
       };
 
       if (formMode === 'add') {
@@ -161,25 +239,6 @@ export default function InventoryView({ refreshTrigger, canDo = () => true }) {
       loadMovements();
     } catch (err) {
       alert(`Delete failed: ${err.message}`);
-    }
-  }
-
-  // Quick Stock Adjustment (+10 or -1)
-  async function handleQuickStock(product, delta) {
-    setQuickLoadingId(product.product_id);
-    const newStock = Math.max(0, (product.stock_qty || 0) + delta);
-
-    try {
-      await api.updateProduct(product.product_id, {
-        stock_qty: newStock,
-        reason: delta > 0 ? `Quick add (+${delta})` : `Quick deduct (${delta})`,
-      });
-      // Refresh list & movements
-      await Promise.all([loadProducts(searchQuery), loadMovements()]);
-    } catch (err) {
-      alert(`Failed to update stock: ${err.message}`);
-    } finally {
-      setQuickLoadingId(null);
     }
   }
 
@@ -282,7 +341,6 @@ export default function InventoryView({ refreshTrigger, canDo = () => true }) {
               ) : (
                 products.map((p) => {
                   const isLow = p.stock_qty <= p.min_stock;
-                  const isQuickLoading = quickLoadingId === p.product_id;
 
                   return (
                     <tr key={p.product_id} className={isLow ? 'row-low-stock' : ''}>
@@ -323,49 +381,27 @@ export default function InventoryView({ refreshTrigger, canDo = () => true }) {
                       {/* Status (Low/OK) */}
                       <td style={{ textAlign: 'center' }}>
                         {isLow ? (
-                          <span className="badge badge-low">
-                            <AlertTriangle size={12} /> Low
+                          <span
+                            title="Low Stock"
+                            aria-label="Low Stock"
+                            style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: 'var(--color-danger)' }}
+                          >
+                            <AlertTriangle size={16} />
                           </span>
                         ) : (
-                          <span className="badge badge-ok">
-                            <CheckCircle2 size={12} /> OK
+                          <span
+                            title="OK"
+                            aria-label="OK"
+                            style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', color: 'var(--color-success)' }}
+                          >
+                            <CheckCircle2 size={16} />
                           </span>
                         )}
                       </td>
 
-                      {/* Quick Stock Buttons (+10, -1) and Edit/Delete */}
+                      {/* Edit/Delete */}
                       <td style={{ textAlign: 'center' }}>
                         <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                          {/* Quick +10 button */}
-                          {canDo('inventory', 'adjust_stock') && (
-                            <button
-                              type="button"
-                              className="quick-stock-btn plus"
-                              onClick={() => handleQuickStock(p, 10)}
-                              disabled={isQuickLoading}
-                              title="Add 10 to stock"
-                            >
-                              +10
-                            </button>
-                          )}
-
-                          {/* Quick -1 button */}
-                          {canDo('inventory', 'adjust_stock') && (
-                            <button
-                              type="button"
-                              className="quick-stock-btn minus"
-                              onClick={() => handleQuickStock(p, -1)}
-                              disabled={isQuickLoading || p.stock_qty <= 0}
-                              title="Deduct 1 from stock"
-                            >
-                              -1
-                            </button>
-                          )}
-
-                          {canDo('inventory', 'adjust_stock') && (canDo('inventory', 'edit') || canDo('inventory', 'delete')) && (
-                            <div style={{ width: '1px', height: '16px', background: 'var(--border-light)', margin: '0 2px' }} />
-                          )}
-
                           {/* Edit button */}
                           {canDo('inventory', 'edit') && (
                             <button
@@ -477,7 +513,7 @@ export default function InventoryView({ refreshTrigger, canDo = () => true }) {
               onClick={handleSaveProduct}
               disabled={submitting}
             >
-              {submitting ? 'Saving...' : formMode === 'add' ? 'Create Product' : 'Save Changes'}
+              {submitting ? 'Saving...' : formMode === 'add' ? (matchedExisting ? 'Add Stock' : 'Create Product') : 'Save Changes'}
             </button>
           </>
         }
@@ -498,9 +534,15 @@ export default function InventoryView({ refreshTrigger, canDo = () => true }) {
                 className="form-input"
                 placeholder={formMode === 'add' ? 'Leave blank to auto-generate' : ''}
                 value={formData.product_id}
-                onChange={(e) => setFormData({ ...formData, product_id: e.target.value })}
+                onChange={(e) => handleProductIdChange(e.target.value)}
+                onBlur={handleProductIdBlur}
                 disabled={formMode === 'edit'}
               />
+              {formMode === 'add' && matchedExisting && (
+                <div style={{ fontSize: '0.75rem', color: 'var(--color-primary)', marginTop: '4px' }}>
+                  Existing product found ({matchedExisting.product_id}) — Current stock: <strong>{matchedExisting.stock_qty} {matchedExisting.unit}</strong>
+                </div>
+              )}
             </div>
 
             <div className="form-group">
@@ -509,6 +551,7 @@ export default function InventoryView({ refreshTrigger, canDo = () => true }) {
                 className="form-select"
                 value={formData.unit}
                 onChange={(e) => setFormData({ ...formData, unit: e.target.value })}
+                disabled={formMode === 'add' && Boolean(matchedExisting)}
               >
                 <option value="pcs">Pieces (pcs)</option>
                 <option value="box">Box (box)</option>
@@ -529,10 +572,11 @@ export default function InventoryView({ refreshTrigger, canDo = () => true }) {
               placeholder="e.g. Stainless Steel Hex Bolt M12"
               value={formData.name}
               onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+              disabled={formMode === 'add' && Boolean(matchedExisting)}
             />
           </div>
 
-          <div className="form-grid-2">
+          <div className="form-grid-3">
             <div className="form-group">
               <label className="form-label">HSN / SAC Code</label>
               <input
@@ -541,6 +585,7 @@ export default function InventoryView({ refreshTrigger, canDo = () => true }) {
                 placeholder="e.g. 7318"
                 value={formData.hsn_code}
                 onChange={(e) => setFormData({ ...formData, hsn_code: e.target.value })}
+                disabled={formMode === 'add' && Boolean(matchedExisting)}
               />
             </div>
 
@@ -550,6 +595,7 @@ export default function InventoryView({ refreshTrigger, canDo = () => true }) {
                 className="form-select"
                 value={formData.gst_rate}
                 onChange={(e) => setFormData({ ...formData, gst_rate: e.target.value })}
+                disabled={formMode === 'add' && Boolean(matchedExisting)}
               >
                 <option value="0">0% (Exempt)</option>
                 <option value="5">5%</option>
@@ -557,6 +603,21 @@ export default function InventoryView({ refreshTrigger, canDo = () => true }) {
                 <option value="18">18% (Standard)</option>
                 <option value="28">28%</option>
               </select>
+            </div>
+
+            <div className="form-group">
+              <label className="form-label">Discount (%)</label>
+              <input
+                type="number"
+                step="any"
+                min="0"
+                max="100"
+                className="form-input"
+                placeholder="0"
+                value={formData.discount_pct}
+                onChange={(e) => setFormData({ ...formData, discount_pct: e.target.value })}
+                disabled={formMode === 'add' && Boolean(matchedExisting)}
+              />
             </div>
           </div>
 
@@ -568,6 +629,7 @@ export default function InventoryView({ refreshTrigger, canDo = () => true }) {
               placeholder="Detailed technical description or specifications..."
               value={formData.description}
               onChange={(e) => setFormData({ ...formData, description: e.target.value })}
+              disabled={formMode === 'add' && Boolean(matchedExisting)}
             />
           </div>
 
@@ -583,11 +645,12 @@ export default function InventoryView({ refreshTrigger, canDo = () => true }) {
                 placeholder="0.00"
                 value={formData.price}
                 onChange={(e) => setFormData({ ...formData, price: e.target.value })}
+                disabled={formMode === 'add' && Boolean(matchedExisting)}
               />
             </div>
 
             <div className="form-group">
-              <label className="form-label">Stock Quantity *</label>
+              <label className="form-label">{formMode === 'add' && matchedExisting ? 'Add Stock Quantity *' : 'Stock Quantity *'}</label>
               <input
                 type="number"
                 step="any"
@@ -610,6 +673,7 @@ export default function InventoryView({ refreshTrigger, canDo = () => true }) {
                 placeholder="10"
                 value={formData.min_stock}
                 onChange={(e) => setFormData({ ...formData, min_stock: e.target.value })}
+                disabled={formMode === 'add' && Boolean(matchedExisting)}
               />
             </div>
           </div>
