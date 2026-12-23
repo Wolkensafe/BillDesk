@@ -129,7 +129,7 @@ async function getMe(req, res, next) {
   try {
     const authHeader = req.headers.authorization;
     const token = authHeader && authHeader.replace(/^Bearer\s+/i, '');
-    const org = orgService.findByToken(token);
+    const org = await orgService.findByTokenAsync(token);
     if (!org) {
       return res.status(401).json({ success: false, error: 'Unauthorized or session expired' });
     }
@@ -143,7 +143,7 @@ async function sendResetOtp(req, res, next) {
   try {
     const { email } = req.body;
     const cleanEmail = String(email || '').trim().toLowerCase();
-    if (!orgService.hasAccountByEmail(cleanEmail)) {
+    if (!(await orgService.hasAccountByEmailAsync(cleanEmail))) {
       const err = new Error('No account found with this email address.');
       err.statusCode = 404;
       throw err;
@@ -168,7 +168,7 @@ async function verifyResetOtp(req, res, next) {
 async function resetPassword(req, res, next) {
   try {
     const { email, newPassword, confirmPassword, resetToken } = req.body;
-    const result = orgService.resetPasswordWithToken({
+    const result = await orgService.resetPasswordWithToken({
       email,
       newPassword,
       confirmPassword,

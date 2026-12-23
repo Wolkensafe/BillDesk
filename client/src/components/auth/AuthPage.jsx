@@ -260,7 +260,12 @@ export default function AuthPage({
         }
 
         try {
-          await api.updateSetting('org_state', cleanOrgState);
+          await api.updateSettings({
+            org_name: cleanOrgName,
+            org_state: cleanOrgState,
+            org_phone: cleanPhone,
+            org_email: cleanEmail,
+          });
         } catch (_e) { }
 
         onLoginSuccess({

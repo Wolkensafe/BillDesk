@@ -110,7 +110,7 @@ module.exports = async function supabaseAuth(req, res, next) {
         activeOrgId = member.org_id;
       } else {
         const orgService = require('../services/orgService');
-        const localOrg = orgService.findByToken(token);
+        const localOrg = await orgService.findByTokenAsync(token);
         if (localOrg) {
           user = {
             id: localOrg.orgId,
@@ -144,7 +144,7 @@ module.exports = async function supabaseAuth(req, res, next) {
   if (!user) {
     try {
       const orgService = require('../services/orgService');
-      const localOrg = orgService.findByToken(token);
+      const localOrg = await orgService.findByTokenAsync(token);
       if (localOrg) {
         user = {
           id: localOrg.orgId,

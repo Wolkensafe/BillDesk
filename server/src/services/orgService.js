@@ -13,6 +13,55 @@ const crypto = require('crypto');
 const db = require('../db');
 const otpService = require('./otpService');
 const { hashPassword, verifyPassword, needsRehash } = require('../utils/password');
+const { createClient } = require('@supabase/supabase-js');
+const { SUPABASE_URL, SUPABASE_SECRET_KEY, SUPABASE_PUBLISHABLE_KEY } = require('../config/supabaseConfig');
+
+let supabaseAdmin = null;
+function getSupabaseAdmin() {
+  if (supabaseAdmin) return supabaseAdmin;
+  if (
+    SUPABASE_URL &&
+    SUPABASE_SECRET_KEY &&
+    !SUPABASE_URL.includes('your-project.supabase.co') &&
+    SUPABASE_SECRET_KEY !== SUPABASE_PUBLISHABLE_KEY
+  ) {
+    supabaseAdmin = createClient(SUPABASE_URL, SUPABASE_SECRET_KEY, {
+      auth: { persistSession: false },
+    });
+  }
+  return supabaseAdmin;
+}
+
+async function upsertOrgToSupabase(org) {
+  const sb = getSupabaseAdmin();
+  if (!sb || !org) return;
+  try {
+    const row = orgToRow(org);
+    const { error } = await sb.from('organizations').upsert(row, { onConflict: 'org_id' });
+    if (error) {
+      console.warn('[orgService] Supabase upsert warning:', error.message);
+    }
+  } catch (err) {
+    console.warn('[orgService] Supabase upsert error:', err.message);
+  }
+}
+
+async function syncOrgsFromSupabase() {
+  const sb = getSupabaseAdmin();
+  if (!sb) return;
+  try {
+    const { data, error } = await sb.from('organizations').select('*');
+    if (error || !Array.isArray(data)) return;
+    const syncTx = db.transaction((rows) => {
+      for (const r of rows) {
+        saveOrg(rowToOrg(r));
+      }
+    });
+    syncTx(data);
+  } catch (err) {
+    console.warn('[orgService] Supabase sync warning:', err.message);
+  }
+}
 
 const DATA_DIR = path.resolve(__dirname, '../../data');
 const LEGACY_JSON_FILE = path.join(DATA_DIR, 'organizations.json');
@@ -157,6 +206,9 @@ async function signupOrganization({
     throw httpError('Email verification is required or has expired. Please verify your email with OTP first.', 400);
   }
 
+  // Sync from Supabase before duplicate check on serverless instances
+  await syncOrgsFromSupabase();
+
   // Check for duplicates
   const orgs = getAllOrgs();
   const existing = orgs.find((o) => {
@@ -198,6 +250,7 @@ async function signupOrganization({
   };
 
   saveOrg(newOrg);
+  await upsertOrgToSupabase(newOrg);
 
   const rbacService = require('./rbacService');
   try {
@@ -243,6 +296,8 @@ async function login({ userId, password }) {
   if (!userId || !password) {
     throw new Error('User ID (Username, Email or Phone) and Password are required.');
   }
+
+  await syncOrgsFromSupabase();
 
   const cleanUserId = String(userId).trim();
   const cleanPhoneInput = cleanUserId.replace(/[^\d+]/g, '');
@@ -316,6 +371,7 @@ async function login({ userId, password }) {
   const sessionToken = crypto.randomBytes(32).toString('hex');
   org.currentSessionToken = sessionToken;
   saveOrg(org);
+  await upsertOrgToSupabase(org);
 
   const userOrgs = getUserOrganizations(org.email);
 
@@ -397,6 +453,7 @@ async function changePassword({ userId, currentPassword, newPassword, confirmPas
   }
 
   // 2. Fall back to organization owner check
+  await syncOrgsFromSupabase();
   const orgs = getAllOrgs();
   let org = orgs.find((o) => {
     const emailMatch = o.email && o.email.toLowerCase() === cleanUserId.toLowerCase();
@@ -439,6 +496,7 @@ async function changePassword({ userId, currentPassword, newPassword, confirmPas
   org.passwordChangedAt = new Date().toISOString();
 
   saveOrg(org);
+  await upsertOrgToSupabase(org);
 
   // Sync to database
   try {
@@ -454,12 +512,37 @@ async function changePassword({ userId, currentPassword, newPassword, confirmPas
 }
 
 /**
- * Find organization by session token
+ * Find organization by session token (sync local cache)
  */
 function findByToken(token) {
   if (!token) return null;
   const row = db.prepare('SELECT * FROM organizations WHERE current_session_token = ?').get(token);
   return row ? sanitizeOrg(rowToOrg(row)) : null;
+}
+
+/**
+ * Find organization by session token (checks local cache, then Supabase if configured)
+ */
+async function findByTokenAsync(token) {
+  if (!token) return null;
+  const cached = findByToken(token);
+  if (cached) return cached;
+
+  const sb = getSupabaseAdmin();
+  if (!sb) return null;
+  try {
+    const { data, error } = await sb
+      .from('organizations')
+      .select('*')
+      .eq('current_session_token', token)
+      .maybeSingle();
+    if (!error && data) {
+      const org = rowToOrg(data);
+      saveOrg(org);
+      return sanitizeOrg(org);
+    }
+  } catch (_e) {}
+  return null;
 }
 
 /**
@@ -557,10 +640,15 @@ function hasAccountByEmail(email) {
   }
 }
 
+async function hasAccountByEmailAsync(email) {
+  await syncOrgsFromSupabase();
+  return hasAccountByEmail(email);
+}
+
 /**
  * Reset password for an organization owner or team member using a verified OTP resetToken.
  */
-function resetPasswordWithToken({ email, newPassword, confirmPassword, resetToken }) {
+async function resetPasswordWithToken({ email, newPassword, confirmPassword, resetToken }) {
   const cleanEmail = String(email || '').trim().toLowerCase();
   const cleanPassword = String(newPassword || '');
 
@@ -577,6 +665,8 @@ function resetPasswordWithToken({ email, newPassword, confirmPassword, resetToke
     throw httpError('New password and confirm password do not match.', 400);
   }
 
+  await syncOrgsFromSupabase();
+
   const newHash = hashPassword(cleanPassword);
   let updatedCount = 0;
 
@@ -587,6 +677,7 @@ function resetPasswordWithToken({ email, newPassword, confirmPassword, resetToke
     org.mustChangePassword = false;
     org.passwordChangedAt = new Date().toISOString();
     saveOrg(org);
+    await upsertOrgToSupabase(org);
     updatedCount += 1;
   }
 
@@ -608,13 +699,21 @@ function resetPasswordWithToken({ email, newPassword, confirmPassword, resetToke
   };
 }
 
+async function getUserOrganizationsAsync(email) {
+  await syncOrgsFromSupabase();
+  return getUserOrganizations(email);
+}
+
 module.exports = {
   signupOrganization,
   login,
   changePassword,
   hasAccountByEmail,
+  hasAccountByEmailAsync,
   resetPasswordWithToken,
   findByToken,
+  findByTokenAsync,
   listOrganizations,
   getUserOrganizations,
+  getUserOrganizationsAsync,
 };

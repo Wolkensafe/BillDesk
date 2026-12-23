@@ -116,7 +116,7 @@ async function getMyOrganizations(req, res, next) {
   try {
     const orgService = require('../services/orgService');
     const email = req.user?.email || req.user?.userId;
-    const orgs = orgService.getUserOrganizations(email);
+    const orgs = await orgService.getUserOrganizationsAsync(email);
     res.json({
       success: true,
       data: orgs,
