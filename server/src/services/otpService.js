@@ -72,22 +72,31 @@ function verifySignedPayload(token) {
   }
 }
 
-function signVerificationToken(email) {
+function signPurposeToken(email, tokenType) {
   return signPayload({
-    type: 'email_verified',
+    type: tokenType,
     email: normalizeEmail(email),
     exp: Date.now() + VERIFY_TOKEN_TTL_MS,
     nonce: crypto.randomBytes(12).toString('hex'),
   });
 }
 
-function validateVerificationToken(email, token) {
+function validatePurposeToken(email, token, expectedType) {
   const cleanEmail = normalizeEmail(email);
   if (!cleanEmail) return false;
   const payload = verifySignedPayload(token);
   if (!payload || payload.email !== cleanEmail) return false;
+  if (expectedType && payload.type !== expectedType) return false;
   if (typeof payload.exp !== 'number' || Date.now() > payload.exp) return false;
   return true;
+}
+
+function validateVerificationToken(email, token) {
+  return validatePurposeToken(email, token, 'email_verified');
+}
+
+function validateResetToken(email, token) {
+  return validatePurposeToken(email, token, 'password_reset');
 }
 
 function badRequest(message) {
@@ -96,14 +105,15 @@ function badRequest(message) {
   return err;
 }
 
-async function sendSignupOtp(email) {
+async function sendOtpForPurpose(email, purpose = 'signup') {
   const cleanEmail = normalizeEmail(email);
   if (!cleanEmail || !EMAIL_RE.test(cleanEmail)) {
     throw badRequest('Please enter a valid email address.');
   }
 
+  const storeKey = `${purpose}:${cleanEmail}`;
   const now = Date.now();
-  const existing = otpStore.get(cleanEmail);
+  const existing = otpStore.get(storeKey);
   if (existing && now - existing.sentAt < RESEND_COOLDOWN_MS && process.env.NODE_ENV === 'production') {
     const waitSec = Math.ceil((RESEND_COOLDOWN_MS - (now - existing.sentAt)) / 1000);
     const err = badRequest(`Please wait ${waitSec}s before requesting another OTP.`);
@@ -116,7 +126,7 @@ async function sendSignupOtp(email) {
   const hash = hashOtp(otp, salt);
   const expiresAt = now + OTP_TTL_MS;
 
-  otpStore.set(cleanEmail, {
+  otpStore.set(storeKey, {
     salt,
     hash,
     expiresAt,
@@ -124,10 +134,10 @@ async function sendSignupOtp(email) {
     attempts: 0,
   });
 
-  const emailResult = await emailService.sendOtpEmail(cleanEmail, otp);
+  const emailResult = await emailService.sendOtpEmail(cleanEmail, otp, { purpose });
 
   if (process.env.NODE_ENV === 'production' && !emailResult.delivered) {
-    otpStore.delete(cleanEmail);
+    otpStore.delete(storeKey);
     const err = new Error(
       emailResult.error ||
         'Email verification service is not configured or failed to deliver OTP. Check RESEND_API_KEY and RESEND_FROM.'
@@ -138,6 +148,7 @@ async function sendSignupOtp(email) {
 
   const challengeToken = signPayload({
     type: 'otp_challenge',
+    purpose,
     email: cleanEmail,
     salt,
     hash,
@@ -147,8 +158,8 @@ async function sendSignupOtp(email) {
   const response = {
     success: true,
     message: emailResult.delivered
-      ? `Verification OTP sent to ${cleanEmail}.`
-      : `Verification OTP generated for ${cleanEmail}.`,
+      ? `${purpose === 'reset' ? 'Password reset' : 'Verification'} OTP sent to ${cleanEmail}.`
+      : `${purpose === 'reset' ? 'Password reset' : 'Verification'} OTP generated for ${cleanEmail}.`,
     delivered: Boolean(emailResult.delivered),
     previewMode: Boolean(emailResult.previewMode),
     expiresInSeconds: Math.floor(OTP_TTL_MS / 1000),
@@ -162,7 +173,7 @@ async function sendSignupOtp(email) {
   return response;
 }
 
-function verifySignupOtp(email, otp, challengeToken = null) {
+function verifyOtpForPurpose(email, otp, challengeToken = null, purpose = 'signup') {
   const cleanEmail = normalizeEmail(email);
   const cleanOtp = String(otp || '').replace(/\D/g, '').trim();
 
@@ -173,12 +184,18 @@ function verifySignupOtp(email, otp, challengeToken = null) {
     throw badRequest('Please enter the 6-digit OTP.');
   }
 
-  let record = otpStore.get(cleanEmail);
+  const storeKey = `${purpose}:${cleanEmail}`;
+  let record = otpStore.get(storeKey);
 
   // Serverless fallback: verify against signed challengeToken when in-memory store is on another instance
   if (!record && challengeToken) {
     const challenge = verifySignedPayload(challengeToken);
-    if (!challenge || challenge.type !== 'otp_challenge' || challenge.email !== cleanEmail) {
+    if (
+      !challenge ||
+      challenge.type !== 'otp_challenge' ||
+      (challenge.purpose || 'signup') !== purpose ||
+      challenge.email !== cleanEmail
+    ) {
       throw badRequest('Invalid OTP session. Please request a new OTP.');
     }
     if (typeof challenge.exp !== 'number' || Date.now() > challenge.exp) {
@@ -197,11 +214,11 @@ function verifySignupOtp(email, otp, challengeToken = null) {
     throw badRequest('No active OTP found for this email. Please request a new OTP.');
   }
   if (Date.now() > record.expiresAt) {
-    otpStore.delete(cleanEmail);
+    otpStore.delete(storeKey);
     throw badRequest('OTP has expired. Please request a new OTP.');
   }
   if (record.attempts >= MAX_ATTEMPTS) {
-    otpStore.delete(cleanEmail);
+    otpStore.delete(storeKey);
     throw badRequest('Too many failed attempts. Please request a new OTP.');
   }
 
@@ -211,7 +228,7 @@ function verifySignupOtp(email, otp, challengeToken = null) {
       record.attempts += 1;
       const remaining = MAX_ATTEMPTS - record.attempts;
       if (remaining <= 0) {
-        otpStore.delete(cleanEmail);
+        otpStore.delete(storeKey);
         throw badRequest('Too many failed attempts. Please request a new OTP.');
       }
       throw badRequest(`Invalid OTP. ${remaining} attempt${remaining === 1 ? '' : 's'} remaining.`);
@@ -219,9 +236,18 @@ function verifySignupOtp(email, otp, challengeToken = null) {
     throw badRequest('Invalid OTP. Please check the code and try again.');
   }
 
-  otpStore.delete(cleanEmail);
-  const verificationToken = signVerificationToken(cleanEmail);
+  otpStore.delete(storeKey);
+  if (purpose === 'reset') {
+    const resetToken = signPurposeToken(cleanEmail, 'password_reset');
+    return {
+      success: true,
+      message: 'OTP verified. You can now set a new password.',
+      email: cleanEmail,
+      resetToken,
+    };
+  }
 
+  const verificationToken = signPurposeToken(cleanEmail, 'email_verified');
   return {
     success: true,
     message: 'Email verified successfully.',
@@ -230,8 +256,27 @@ function verifySignupOtp(email, otp, challengeToken = null) {
   };
 }
 
+async function sendSignupOtp(email) {
+  return sendOtpForPurpose(email, 'signup');
+}
+
+function verifySignupOtp(email, otp, challengeToken = null) {
+  return verifyOtpForPurpose(email, otp, challengeToken, 'signup');
+}
+
+async function sendResetOtp(email) {
+  return sendOtpForPurpose(email, 'reset');
+}
+
+function verifyResetOtp(email, otp, challengeToken = null) {
+  return verifyOtpForPurpose(email, otp, challengeToken, 'reset');
+}
+
 module.exports = {
   sendSignupOtp,
   verifySignupOtp,
   validateVerificationToken,
+  sendResetOtp,
+  verifyResetOtp,
+  validateResetToken,
 };

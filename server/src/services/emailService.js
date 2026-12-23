@@ -107,16 +107,23 @@ async function sendWithResend({ to, subject, html, text, idempotencyKey }) {
 }
 
 /**
- * Send a 6-digit email verification OTP to a registering user
+ * Send a 6-digit email verification OTP (signup or password reset)
  */
-async function sendOtpEmail(toEmail, otp) {
-  const subject = `${otp} is your BillDesk verification code`;
-  const text = `Your BillDesk email verification code is: ${otp}\n\nThis code expires in 10 minutes. If you did not request this, please ignore this email.`;
+async function sendOtpEmail(toEmail, otp, { purpose = 'signup' } = {}) {
+  const isReset = purpose === 'reset';
+  const subject = isReset
+    ? `${otp} is your BillDesk password reset code`
+    : `${otp} is your BillDesk verification code`;
+  const heading = isReset ? 'Reset your password' : 'Verify your email address';
+  const intro = isReset
+    ? 'Use the one-time password below to reset your BillDesk account password:'
+    : 'Use the one-time password below to complete your BillDesk account registration:';
+  const text = `Your BillDesk ${isReset ? 'password reset' : 'email verification'} code is: ${otp}\n\nThis code expires in 10 minutes. If you did not request this, please ignore this email.`;
   const html = `
     <div style="font-family: Arial, sans-serif; max-width: 520px; margin: 0 auto; padding: 28px; border: 1px solid #e2e8f0; border-radius: 10px; background-color: #ffffff; color: #1e293b;">
-      <h2 style="margin: 0 0 8px 0; font-size: 20px; color: #0f172a;">Verify your email address</h2>
+      <h2 style="margin: 0 0 8px 0; font-size: 20px; color: #0f172a;">${heading}</h2>
       <p style="margin: 0 0 20px 0; font-size: 14px; color: #475569;">
-        Use the one-time password below to complete your BillDesk account registration:
+        ${intro}
       </p>
       <div style="background: #f1f5f9; border-radius: 8px; padding: 18px; text-align: center; margin-bottom: 20px;">
         <span style="font-family: monospace; font-size: 32px; font-weight: 800; letter-spacing: 0.25em; color: #1d4ed8;">${otp}</span>

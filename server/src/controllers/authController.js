@@ -139,9 +139,53 @@ async function getMe(req, res, next) {
   }
 }
 
+async function sendResetOtp(req, res, next) {
+  try {
+    const { email } = req.body;
+    const cleanEmail = String(email || '').trim().toLowerCase();
+    if (!orgService.hasAccountByEmail(cleanEmail)) {
+      const err = new Error('No account found with this email address.');
+      err.statusCode = 404;
+      throw err;
+    }
+    const result = await otpService.sendResetOtp(cleanEmail);
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function verifyResetOtp(req, res, next) {
+  try {
+    const { email, otp, challengeToken } = req.body;
+    const result = otpService.verifyResetOtp(email, otp, challengeToken);
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function resetPassword(req, res, next) {
+  try {
+    const { email, newPassword, confirmPassword, resetToken } = req.body;
+    const result = orgService.resetPasswordWithToken({
+      email,
+      newPassword,
+      confirmPassword,
+      resetToken,
+    });
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+}
+
 module.exports = {
   sendOtp,
   verifyOtp,
+  sendResetOtp,
+  verifyResetOtp,
+  resetPassword,
   signup,
   login,
   changePassword,

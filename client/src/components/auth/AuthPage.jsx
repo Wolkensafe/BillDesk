@@ -25,6 +25,22 @@ export default function AuthPage({
   const [rememberMe, setRememberMe] = useState(true);
   const [loginLoading, setLoginLoading] = useState(false);
   const [loginError, setLoginError] = useState('');
+  const [loginSuccessMsg, setLoginSuccessMsg] = useState('');
+
+  // Forgot password state
+  const [resetEmail, setResetEmail] = useState('');
+  const [resetOtp, setResetOtp] = useState('');
+  const [resetOtpSent, setResetOtpSent] = useState(false);
+  const [resetOtpLoading, setResetOtpLoading] = useState(false);
+  const [resetChallengeToken, setResetChallengeToken] = useState('');
+  const [resetToken, setResetToken] = useState('');
+  const [resetEmailVerified, setResetEmailVerified] = useState(false);
+  const [resetNewPassword, setResetNewPassword] = useState('');
+  const [resetConfirmPassword, setResetConfirmPassword] = useState('');
+  const [showResetPassword, setShowResetPassword] = useState(false);
+  const [resetLoading, setResetLoading] = useState(false);
+  const [resetError, setResetError] = useState('');
+  const [resetInfo, setResetInfo] = useState('');
 
   // Signup form state
   const [username, setUsername] = useState('');
@@ -266,9 +282,115 @@ export default function AuthPage({
     }
   }
 
+  function handleResetForgotState(prefillEmail = '') {
+    setResetEmail(prefillEmail);
+    setResetOtp('');
+    setResetOtpSent(false);
+    setResetChallengeToken('');
+    setResetToken('');
+    setResetEmailVerified(false);
+    setResetNewPassword('');
+    setResetConfirmPassword('');
+    setResetError('');
+    setResetInfo('');
+  }
+
   function handleForgotPassword(e) {
     e.preventDefault();
-    alert('To reset your password, please contact support at contact@wolkensafe.com.');
+    const candidate = loginUserId.includes('@') ? loginUserId.trim() : '';
+    handleResetForgotState(candidate);
+    setLoginError('');
+    setLoginSuccessMsg('');
+    setTab('forgot');
+  }
+
+  async function handleSendResetOtp() {
+    setResetError('');
+    setResetInfo('');
+    const cleanEmail = resetEmail.trim().toLowerCase();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setResetError('Please enter your registered email address.');
+      return;
+    }
+
+    setResetOtpLoading(true);
+    try {
+      const res = await api.sendResetOtp(cleanEmail);
+      setResetOtpSent(true);
+      setResetEmailVerified(false);
+      setResetChallengeToken(res.challengeToken || '');
+      setResetToken('');
+      if (res._devOtp) {
+        setResetInfo(`OTP sent (Dev preview: ${res._devOtp})`);
+      } else {
+        setResetInfo(`Password reset code sent to ${cleanEmail}.`);
+      }
+    } catch (err) {
+      setResetError(err.message || 'Failed to send password reset OTP.');
+    } finally {
+      setResetOtpLoading(false);
+    }
+  }
+
+  async function handleVerifyResetOtp() {
+    setResetError('');
+    setResetInfo('');
+    const cleanEmail = resetEmail.trim().toLowerCase();
+    const cleanOtp = resetOtp.replace(/\D/g, '').trim();
+    if (cleanOtp.length !== 6) {
+      setResetError('Please enter the 6-digit OTP sent to your email.');
+      return;
+    }
+
+    setResetOtpLoading(true);
+    try {
+      const res = await api.verifyResetOtp(cleanEmail, cleanOtp, resetChallengeToken);
+      setResetToken(res.resetToken);
+      setResetEmailVerified(true);
+      setResetInfo('OTP verified! Enter your new password below.');
+    } catch (err) {
+      setResetError(err.message || 'Invalid or expired OTP.');
+    } finally {
+      setResetOtpLoading(false);
+    }
+  }
+
+  async function handleResetPasswordSubmit(e) {
+    e.preventDefault();
+    setResetError('');
+    if (!resetEmailVerified || !resetToken) {
+      setResetError('Please verify your email with OTP first.');
+      return;
+    }
+    if (resetNewPassword.length < 6) {
+      setResetError('New password must be at least 6 characters.');
+      return;
+    }
+    if (resetNewPassword !== resetConfirmPassword) {
+      setResetError('New password and confirm password do not match.');
+      return;
+    }
+
+    setResetLoading(true);
+    try {
+      const cleanEmail = resetEmail.trim().toLowerCase();
+      await api.resetPassword({
+        email: cleanEmail,
+        newPassword: resetNewPassword,
+        confirmPassword: resetConfirmPassword,
+        resetToken,
+      });
+      setLoginUserId(cleanEmail);
+      setLoginPassword('');
+      setLoginError('');
+      setLoginSuccessMsg('Password reset successfully! Log in with your new password.');
+      handleResetForgotState('');
+      setTab('login');
+    } catch (err) {
+      setResetError(err.message || 'Failed to reset password.');
+    } finally {
+      setResetLoading(false);
+    }
   }
 
   return (
@@ -324,6 +446,27 @@ export default function AuthPage({
                 <div className="wb-alert-box error">
                   <AlertCircle size={18} style={{ flexShrink: 0 }} />
                   <span>{loginError}</span>
+                </div>
+              )}
+
+              {loginSuccessMsg && !loginError && (
+                <div
+                  className="wb-alert-box"
+                  style={{
+                    background: '#ecfdf5',
+                    border: '1px solid #a7f3d0',
+                    color: '#065f46',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    padding: '10px 12px',
+                    borderRadius: '8px',
+                    fontSize: '0.825rem',
+                    marginBottom: '1rem',
+                  }}
+                >
+                  <CheckCircle2 size={16} style={{ flexShrink: 0 }} />
+                  <span>{loginSuccessMsg}</span>
                 </div>
               )}
 
@@ -406,6 +549,186 @@ export default function AuthPage({
                   }}
                 >
                   Create Account
+                </button>
+              </div>
+            </div>
+          ) : tab === 'forgot' ? (
+            /* FORGOT PASSWORD VIEW */
+            <div>
+              <div className="wb-form-header">
+                <h2 className="wb-form-title">Reset Password</h2>
+                <p className="wb-form-subtitle">
+                  {resetEmailVerified
+                    ? 'Set a new password for your account'
+                    : 'Enter your registered email to receive a 6-digit OTP'}
+                </p>
+              </div>
+
+              {resetError && (
+                <div className="wb-alert-box error">
+                  <AlertCircle size={18} style={{ flexShrink: 0 }} />
+                  <span>{resetError}</span>
+                </div>
+              )}
+
+              {resetInfo && !resetError && (
+                <div
+                  className="wb-alert-box"
+                  style={{
+                    background: '#ecfdf5',
+                    border: '1px solid #a7f3d0',
+                    color: '#065f46',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    padding: '10px 12px',
+                    borderRadius: '8px',
+                    fontSize: '0.825rem',
+                    marginBottom: '1rem',
+                  }}
+                >
+                  <CheckCircle2 size={16} style={{ flexShrink: 0 }} />
+                  <span>{resetInfo}</span>
+                </div>
+              )}
+
+              <form onSubmit={handleResetPasswordSubmit}>
+                <div className="wb-notch-field" style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                  <label className="wb-notch-label">Registered Email</label>
+                  <input
+                    type="email"
+                    className="wb-notch-input"
+                    placeholder="name@company.com"
+                    value={resetEmail}
+                    onChange={(e) => {
+                      setResetEmail(e.target.value);
+                      if (resetOtpSent || resetEmailVerified) {
+                        setResetOtpSent(false);
+                        setResetEmailVerified(false);
+                        setResetChallengeToken('');
+                        setResetToken('');
+                        setResetOtp('');
+                        setResetInfo('');
+                      }
+                    }}
+                    disabled={resetEmailVerified}
+                    required
+                    autoFocus
+                  />
+                  {!resetEmailVerified ? (
+                    <button
+                      type="button"
+                      className="wb-submit-btn"
+                      onClick={handleSendResetOtp}
+                      disabled={resetOtpLoading || !resetEmail.trim()}
+                      style={{ width: 'auto', whiteSpace: 'nowrap', padding: '0 14px', height: '44px', fontSize: '0.825rem' }}
+                    >
+                      {resetOtpLoading ? 'Sending...' : resetOtpSent ? 'Resend OTP' : 'Send OTP'}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => handleResetForgotState('')}
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        color: '#2563eb',
+                        fontSize: '0.8rem',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                        whiteSpace: 'nowrap',
+                        padding: '0 6px',
+                      }}
+                    >
+                      Change
+                    </button>
+                  )}
+                </div>
+
+                {resetOtpSent && !resetEmailVerified && (
+                  <div className="wb-notch-field" style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                    <label className="wb-notch-label">6-Digit OTP</label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      className="wb-notch-input"
+                      placeholder="Enter 6-digit code"
+                      value={resetOtp}
+                      onChange={(e) => setResetOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      style={{ letterSpacing: '0.2em', fontWeight: 700 }}
+                      autoFocus
+                    />
+                    <button
+                      type="button"
+                      className="wb-submit-btn"
+                      onClick={handleVerifyResetOtp}
+                      disabled={resetOtpLoading || resetOtp.length !== 6}
+                      style={{ width: 'auto', whiteSpace: 'nowrap', padding: '0 16px', height: '44px', fontSize: '0.825rem' }}
+                    >
+                      {resetOtpLoading ? 'Verifying...' : 'Verify OTP'}
+                    </button>
+                  </div>
+                )}
+
+                {resetEmailVerified && (
+                  <>
+                    <div className="wb-notch-field">
+                      <label className="wb-notch-label">New Password</label>
+                      <input
+                        type={showResetPassword ? 'text' : 'password'}
+                        className="wb-notch-input"
+                        placeholder="Minimum 6 characters"
+                        value={resetNewPassword}
+                        onChange={(e) => setResetNewPassword(e.target.value)}
+                        required
+                      />
+                      <button
+                        type="button"
+                        className="wb-eye-btn"
+                        onClick={() => setShowResetPassword(!showResetPassword)}
+                        title={showResetPassword ? 'Hide password' : 'Show password'}
+                      >
+                        {showResetPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                      </button>
+                    </div>
+
+                    <div className="wb-notch-field">
+                      <label className="wb-notch-label">Confirm Password</label>
+                      <input
+                        type={showResetPassword ? 'text' : 'password'}
+                        className="wb-notch-input"
+                        placeholder="Re-enter new password"
+                        value={resetConfirmPassword}
+                        onChange={(e) => setResetConfirmPassword(e.target.value)}
+                        required
+                      />
+                    </div>
+
+                    <button
+                      type="submit"
+                      className="wb-submit-btn"
+                      disabled={resetLoading}
+                      style={{ marginTop: '0.5rem' }}
+                    >
+                      {resetLoading ? 'Resetting Password...' : 'Reset Password'}
+                    </button>
+                  </>
+                )}
+              </form>
+
+              <div className="wb-footer-switch">
+                <span>Remembered your password?</span>
+                <button
+                  type="button"
+                  className="wb-switch-link"
+                  onClick={() => {
+                    setTab('login');
+                    setLoginError('');
+                    handleResetForgotState('');
+                  }}
+                >
+                  Back to Login
                 </button>
               </div>
             </div>

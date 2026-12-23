@@ -232,11 +232,46 @@ async function runTests() {
       password: newPwd,
     });
     assert.strictEqual(newPwdLogin.status, 200);
+
+    // Forgot Password flow (unknown email rejected 404, valid email OTP -> reset -> re-login)
+    const unknownResetRes = await makeRequest(baseUrl, '/api/auth/forgot-password/send-otp', 'POST', {
+      email: `nonexistent_${ts}@example.com`,
+    });
+    assert.strictEqual(unknownResetRes.status, 404, 'Unknown email reset must return 404');
+
+    const sendResetOtpRes = await makeRequest(baseUrl, '/api/auth/forgot-password/send-otp', 'POST', {
+      email: orgEmail,
+    });
+    assert.strictEqual(sendResetOtpRes.status, 200);
+    assert(sendResetOtpRes.body._devOtp && sendResetOtpRes.body.challengeToken);
+
+    const verifyResetOtpRes = await makeRequest(baseUrl, '/api/auth/forgot-password/verify-otp', 'POST', {
+      email: orgEmail,
+      otp: sendResetOtpRes.body._devOtp,
+      challengeToken: sendResetOtpRes.body.challengeToken,
+    });
+    assert.strictEqual(verifyResetOtpRes.status, 200);
+    assert(verifyResetOtpRes.body.resetToken);
+
+    const resetPwd = `ResetPass#${ts}`;
+    const resetRes = await makeRequest(baseUrl, '/api/auth/forgot-password/reset', 'POST', {
+      email: orgEmail,
+      newPassword: resetPwd,
+      confirmPassword: resetPwd,
+      resetToken: verifyResetOtpRes.body.resetToken,
+    });
+    assert.strictEqual(resetRes.status, 200);
+
+    const resetLoginRes = await makeRequest(baseUrl, '/api/auth/login', 'POST', {
+      userId: orgEmail,
+      password: resetPwd,
+    });
+    assert.strictEqual(resetLoginRes.status, 200);
     const ownerHeaders = {
-      Authorization: `Bearer ${newPwdLogin.body.data.token}`,
+      Authorization: `Bearer ${resetLoginRes.body.data.token}`,
       'X-Org-ID': createdOrg.orgId,
     };
-    console.log('  ✅ Email OTP -> Immediate Signup -> Login -> Change Password -> Re-login passed');
+    console.log('  ✅ Email OTP -> Immediate Signup -> Login -> Change Password -> Forgot Password -> Re-login passed');
 
     // ------------------------------------------------------------------
     // 5. Settings Default Hygiene & Update

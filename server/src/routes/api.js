@@ -21,6 +21,9 @@ router.get('/status', statusController.getStatus);
 // Public Auth & Email OTP Verification Endpoints (rate-limited)
 router.post('/auth/send-otp', authRateLimiter, authController.sendOtp);
 router.post('/auth/verify-otp', authRateLimiter, authController.verifyOtp);
+router.post('/auth/forgot-password/send-otp', authRateLimiter, authController.sendResetOtp);
+router.post('/auth/forgot-password/verify-otp', authRateLimiter, authController.verifyResetOtp);
+router.post('/auth/forgot-password/reset', authRateLimiter, authController.resetPassword);
 router.post('/auth/signup', authRateLimiter, authController.signup);
 router.post('/auth/login', authRateLimiter, authController.login);
 router.get('/auth/me', authController.getMe);

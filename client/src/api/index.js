@@ -51,6 +51,21 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ email, otp, ...(challengeToken ? { challengeToken } : {}) }),
     }),
+  sendResetOtp: (email) =>
+    request('/auth/forgot-password/send-otp', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    }),
+  verifyResetOtp: (email, otp, challengeToken = null) =>
+    request('/auth/forgot-password/verify-otp', {
+      method: 'POST',
+      body: JSON.stringify({ email, otp, ...(challengeToken ? { challengeToken } : {}) }),
+    }),
+  resetPassword: (data) =>
+    request('/auth/forgot-password/reset', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
   signup: (data) =>
     request('/auth/signup', {
       method: 'POST',

@@ -539,10 +539,81 @@ function getUserOrganizations(emailOrPhone) {
   return userOrgs;
 }
 
+/**
+ * Check if any organization owner or team member exists for the given email.
+ */
+function hasAccountByEmail(email) {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (!cleanEmail) return false;
+  const orgMatch = getAllOrgs().some((o) => o.email && o.email.toLowerCase() === cleanEmail);
+  if (orgMatch) return true;
+  try {
+    const member = db
+      .prepare('SELECT member_id FROM org_members WHERE LOWER(email) = ? LIMIT 1')
+      .get(cleanEmail);
+    return Boolean(member);
+  } catch (_e) {
+    return false;
+  }
+}
+
+/**
+ * Reset password for an organization owner or team member using a verified OTP resetToken.
+ */
+function resetPasswordWithToken({ email, newPassword, confirmPassword, resetToken }) {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const cleanPassword = String(newPassword || '');
+
+  if (!cleanEmail) {
+    throw httpError('Email address is required.', 400);
+  }
+  if (!otpService.validateResetToken(cleanEmail, resetToken)) {
+    throw httpError('Password reset session is invalid or expired. Please verify OTP again.', 400);
+  }
+  if (cleanPassword.length < 6) {
+    throw httpError('New password must be at least 6 characters.', 400);
+  }
+  if (confirmPassword !== undefined && cleanPassword !== confirmPassword) {
+    throw httpError('New password and confirm password do not match.', 400);
+  }
+
+  const newHash = hashPassword(cleanPassword);
+  let updatedCount = 0;
+
+  // Update matching organization owner accounts
+  const matchingOrgs = getAllOrgs().filter((o) => o.email && o.email.toLowerCase() === cleanEmail);
+  for (const org of matchingOrgs) {
+    org.passwordHash = newHash;
+    org.mustChangePassword = false;
+    org.passwordChangedAt = new Date().toISOString();
+    saveOrg(org);
+    updatedCount += 1;
+  }
+
+  // Update matching team member accounts
+  try {
+    const res = db
+      .prepare('UPDATE org_members SET password_hash = ?, must_change_password = 0 WHERE LOWER(email) = ?')
+      .run(newHash, cleanEmail);
+    updatedCount += res.changes || 0;
+  } catch (_e) {}
+
+  if (updatedCount === 0) {
+    throw httpError('No account found with this email address.', 404);
+  }
+
+  return {
+    success: true,
+    message: 'Password reset successfully. You can now log in with your new password.',
+  };
+}
+
 module.exports = {
   signupOrganization,
   login,
   changePassword,
+  hasAccountByEmail,
+  resetPasswordWithToken,
   findByToken,
   listOrganizations,
   getUserOrganizations,
