@@ -795,13 +795,13 @@ export default function DocumentCreateModal({
           </div>
 
           {/* Dedicated Product Search Bar (auto-adds on complete Product ID or dropdown selection) */}
-          <div style={{ marginBottom: '0.75rem' }}>
+          <div style={{ width: '150px', maxWidth: '100%', marginBottom: '0.75rem' }}>
             <Autocomplete
               items={products}
               value={productSearch}
               onChange={handleProductSearchChange}
               onSelect={addProductToInvoice}
-              placeholder="Enter complete Product ID..."
+              placeholder="Product ID..."
               displayKey="name"
               secondaryKey="product_id"
               filterKeys={['product_id']}
