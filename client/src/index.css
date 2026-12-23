@@ -1332,7 +1332,7 @@ input.invoice-item-field:focus,
   border-radius: var(--radius-md);
   box-shadow: 0 4px 20px rgba(0, 0, 0, 0.07);
   width: 100%;
-  max-width: 820px;
+  max-width: 880px;
   color: #1e293b;
   overflow: hidden;
   font-family: var(--font-sans);
@@ -1575,7 +1575,8 @@ input.invoice-item-field:focus,
 
 /* 5. ITEMS TABLE */
 .ref-table-wrapper {
-  padding: 0 2.5rem 1.25rem;
+  padding: 0 2rem 1.25rem;
+  overflow-x: auto;
 }
 
 .ref-items-table {
@@ -1586,20 +1587,21 @@ input.invoice-item-field:focus,
 .ref-items-table th {
   background: #f8fafc;
   color: #475569;
-  font-size: 0.78rem;
+  font-size: 0.72rem;
   font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
-  padding: 0.65rem 0.75rem;
+  letter-spacing: 0.03em;
+  padding: 0.6rem 0.45rem;
   border-top: 1px solid #e2e8f0;
   border-bottom: 1px solid #cbd5e1;
+  white-space: nowrap;
 }
 
 .ref-items-table td {
-  padding: 0.75rem 0.75rem;
+  padding: 0.65rem 0.45rem;
   border-bottom: 1px solid #e2e8f0;
   vertical-align: top;
-  font-size: 0.875rem;
+  font-size: 0.84rem;
 }
 
 .ref-item-name {
@@ -2125,5 +2127,229 @@ input.invoice-item-field:focus,
     break-inside: avoid;
     page-break-inside: avoid;
     box-shadow: none;
+  }
+}
+
+/* ============================================================================
+   TALLY-STYLE GST TAX INVOICE & ESTIMATE SHEET
+   ============================================================================ */
+
+.tally-invoice-sheet {
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.06);
+  width: 100%;
+  max-width: 880px;
+  padding: 1.5rem 1.75rem;
+  color: #0f172a;
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  position: relative;
+}
+
+.tally-title-row {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: baseline;
+  margin-bottom: 6px;
+}
+
+.tally-main-title {
+  font-size: 1.05rem;
+  font-weight: 700;
+  margin: 0;
+  text-align: center;
+  color: #0f172a;
+}
+
+.tally-copy-label {
+  font-size: 0.72rem;
+  font-style: italic;
+  text-align: right;
+  color: #334155;
+}
+
+.tally-outer-box {
+  border: 1px solid #334155;
+}
+
+.tally-header-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-bottom: 1px solid #334155;
+}
+
+.tally-parties-col {
+  border-right: 1px solid #334155;
+  display: flex;
+  flex-direction: column;
+}
+
+.tally-seller-block {
+  padding: 8px 10px;
+  border-bottom: 1px solid #334155;
+}
+
+.tally-buyer-block {
+  padding: 8px 10px;
+  flex: 1;
+}
+
+.tally-party-name {
+  font-weight: 700;
+  font-size: 0.86rem;
+  color: #0f172a;
+}
+
+.tally-line {
+  font-size: 0.77rem;
+  color: #1e293b;
+}
+
+.tally-muted-label {
+  font-size: 0.72rem;
+  color: #475569;
+}
+
+.tally-meta-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  height: 100%;
+}
+
+.tally-meta-cell {
+  padding: 6px 10px;
+  border-bottom: 1px solid #334155;
+  border-right: 1px solid #334155;
+}
+
+.tally-meta-cell:nth-child(2n),
+.tally-meta-span-2 {
+  border-right: none;
+}
+
+.tally-meta-span-2 {
+  grid-column: span 2;
+}
+
+.tally-meta-val {
+  font-weight: 700;
+  font-size: 0.8rem;
+  margin-top: 2px;
+  color: #0f172a;
+}
+
+.tally-items-table,
+.tally-hsn-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.tally-items-table th,
+.tally-hsn-table th {
+  border-bottom: 1px solid #334155;
+  border-right: 1px solid #334155;
+  padding: 5px 6px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: #0f172a;
+  background: #ffffff;
+}
+
+.tally-items-table th:last-child,
+.tally-items-table td:last-child,
+.tally-hsn-table th:last-child,
+.tally-hsn-table td:last-child {
+  border-right: none;
+}
+
+.tally-items-table td,
+.tally-hsn-table td {
+  border-right: 1px solid #334155;
+  padding: 5px 6px;
+  font-size: 0.78rem;
+  vertical-align: top;
+}
+
+.tally-item-title {
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.tally-item-sub {
+  font-size: 0.72rem;
+  font-style: italic;
+  color: #475569;
+}
+
+.tally-tax-line-row td {
+  padding-top: 3px;
+  padding-bottom: 3px;
+}
+
+.tally-total-row td {
+  border-top: 1px solid #334155;
+  border-bottom: 1px solid #334155;
+  padding: 6px;
+  font-weight: 700;
+}
+
+.tally-words-band {
+  padding: 6px 10px;
+  border-bottom: 1px solid #334155;
+}
+
+.tally-hsn-table td {
+  border-bottom: 1px solid #cbd5e1;
+  font-size: 0.75rem;
+}
+
+.tally-hsn-total td {
+  border-top: 1px solid #334155;
+  border-bottom: 1px solid #334155;
+}
+
+.tally-tax-words-band {
+  padding: 6px 10px;
+  border-bottom: 1px solid #334155;
+  font-size: 0.78rem;
+}
+
+.tally-footer-grid {
+  display: grid;
+  grid-template-columns: 1.2fr 1fr;
+}
+
+.tally-declaration-col {
+  padding: 8px 10px;
+  font-size: 0.73rem;
+  color: #1e293b;
+}
+
+.tally-signature-col {
+  border-top: 1px solid #334155;
+  border-left: 1px solid #334155;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  text-align: right;
+  min-height: 76px;
+}
+
+.tally-bottom-caption {
+  text-align: center;
+  font-size: 0.75rem;
+  color: #334155;
+  margin-top: 8px;
+}
+
+@media print {
+  .tally-invoice-sheet {
+    border: none !important;
+    box-shadow: none !important;
+    max-width: 100% !important;
+    padding: 0.25rem !important;
   }
 }

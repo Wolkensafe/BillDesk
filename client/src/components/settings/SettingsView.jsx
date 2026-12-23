@@ -12,6 +12,7 @@ import {
   Users,
   ShieldCheck,
   Lock,
+  Landmark,
 } from 'lucide-react';
 import { api } from '../../api';
 import TeamManagementTab from './TeamManagementTab';
@@ -27,6 +28,11 @@ export default function SettingsView({ onSettingsSaved, canDo = () => true }) {
     org_state: 'Delhi',
     org_phone: '',
     org_email: '',
+    bank_account_holder: '',
+    bank_name: '',
+    bank_account_no: '',
+    bank_ifsc: '',
+    bank_branch: '',
     logo_url: '(link to your logo image)',
     terms: 'Full payment is due upon receipt of this invoice.',
     notes: 'Thanks for your business.',
@@ -473,7 +479,78 @@ export default function SettingsView({ onSettingsSaved, canDo = () => true }) {
           </div>
         </div>
 
-        {/* Card 2: Invoicing Terms & Notes */}
+        {/* Card 2: Company Bank Details */}
+        <div className="card">
+          <h2 className="card-title" style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '1.25rem' }}>
+            <Landmark size={18} color="var(--color-primary)" /> Company Bank Details
+          </h2>
+
+          <div className="form-grid-2">
+            <div className="form-group">
+              <label className="form-label">Account Holder Name</label>
+              <input
+                type="text"
+                name="bank_account_holder"
+                className="form-input"
+                placeholder="e.g. Wolkensafe Technologies Pvt Ltd"
+                value={settings.bank_account_holder || ''}
+                onChange={(e) => handleChange('bank_account_holder', e.target.value)}
+              />
+            </div>
+
+            <div className="form-group">
+              <label className="form-label">Bank Name</label>
+              <input
+                type="text"
+                name="bank_name"
+                className="form-input"
+                placeholder="e.g. ICICI Bank"
+                value={settings.bank_name || ''}
+                onChange={(e) => handleChange('bank_name', e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="form-grid-3">
+            <div className="form-group">
+              <label className="form-label">Account Number</label>
+              <input
+                type="text"
+                name="bank_account_no"
+                className="form-input"
+                placeholder="e.g. 159005002826"
+                value={settings.bank_account_no || ''}
+                onChange={(e) => handleChange('bank_account_no', e.target.value)}
+              />
+            </div>
+
+            <div className="form-group">
+              <label className="form-label">IFSC Code</label>
+              <input
+                type="text"
+                name="bank_ifsc"
+                className="form-input"
+                placeholder="e.g. ICIC0001590"
+                value={settings.bank_ifsc || ''}
+                onChange={(e) => handleChange('bank_ifsc', e.target.value.toUpperCase())}
+              />
+            </div>
+
+            <div className="form-group">
+              <label className="form-label">Branch</label>
+              <input
+                type="text"
+                name="bank_branch"
+                className="form-input"
+                placeholder="e.g. Narnaul"
+                value={settings.bank_branch || ''}
+                onChange={(e) => handleChange('bank_branch', e.target.value)}
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Card 3: Invoicing Terms & Notes */}
         <div className="card">
           <h2 className="card-title" style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '1.25rem' }}>
             <FileText size={18} color="var(--color-primary)" /> Default Invoicing Terms & Notes

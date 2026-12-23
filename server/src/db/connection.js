@@ -13,12 +13,18 @@ const Database = require('better-sqlite3');
 const path = require('path');
 const fs = require('fs');
 
+const os = require('os');
+
 const ORG_ID_REGEX = /^[A-Za-z0-9_-]+$/;
 
 function getDbDir() {
-  return process.env.DB_DIR
-    ? path.resolve(process.env.DB_DIR)
-    : path.resolve(__dirname, '../../data');
+  if (process.env.DB_DIR) {
+    return path.resolve(process.env.DB_DIR);
+  }
+  if (process.env.VERCEL) {
+    return path.join(os.tmpdir(), 'billdesk-data');
+  }
+  return path.resolve(__dirname, '../../data');
 }
 
 class LruMap {
