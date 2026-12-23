@@ -69,12 +69,54 @@ export default function App() {
   // RBAC Permission Helper
   const { canDo, canView } = usePermissions(permissions, currentUser, isGuestMode);
 
+  function updateProfileLogo(logoUrl) {
+    const cleanLogo = typeof logoUrl === 'string' && (logoUrl.startsWith('data:image/') || logoUrl.startsWith('http')) ? logoUrl : '';
+    setCurrentOrg((prev) => {
+      if (!prev) return prev;
+      const updated = { ...prev, logo: cleanLogo };
+      localStorage.setItem('billdesk_org', JSON.stringify(updated));
+      return updated;
+    });
+    setCurrentUser((prev) => {
+      if (!prev) return prev;
+      const updated = { ...prev, logo: cleanLogo };
+      localStorage.setItem('billdesk_user', JSON.stringify(updated));
+      return updated;
+    });
+  }
+
+  function handleSettingsSaved(savedSettings) {
+    if (savedSettings) {
+      if (savedSettings.org_state) {
+        localStorage.setItem('billdesk_org_state', savedSettings.org_state);
+      }
+      if (savedSettings.logo_url !== undefined) {
+        updateProfileLogo(savedSettings.logo_url);
+      }
+      setCurrentOrg((prev) => {
+        if (!prev) return prev;
+        const updated = {
+          ...prev,
+          ...(savedSettings.org_name ? { orgName: savedSettings.org_name } : {}),
+          ...(savedSettings.org_state ? { orgState: savedSettings.org_state } : {}),
+          ...(savedSettings.org_gstin !== undefined ? { gstin: savedSettings.org_gstin } : {}),
+          ...(savedSettings.org_phone !== undefined ? { phone: savedSettings.org_phone } : {}),
+          ...(savedSettings.org_address !== undefined ? { address: savedSettings.org_address } : {}),
+        };
+        localStorage.setItem('billdesk_org', JSON.stringify(updated));
+        return updated;
+      });
+    }
+    handleTriggerRefresh();
+  }
+
   async function loadPermissionsAndOrgs() {
     if (!currentUser && !isGuestMode) return;
     try {
-      const [permRes, orgsRes] = await Promise.allSettled([
+      const [permRes, orgsRes, settingsRes] = await Promise.allSettled([
         api.getMyPermissions(),
         api.getMyOrganizations(),
+        api.getSettings(),
       ]);
       if (permRes.status === 'fulfilled' && permRes.value?.data?.permissions) {
         setPermissions(permRes.value.data.permissions);
@@ -83,6 +125,15 @@ export default function App() {
       if (orgsRes.status === 'fulfilled' && orgsRes.value?.data) {
         setUserOrganizations(orgsRes.value.data);
         localStorage.setItem('billdesk_user_orgs', JSON.stringify(orgsRes.value.data));
+      }
+      if (settingsRes.status === 'fulfilled' && settingsRes.value?.data) {
+        const s = settingsRes.value.data;
+        if (s.org_state) {
+          localStorage.setItem('billdesk_org_state', s.org_state);
+        }
+        if (s.logo_url && (s.logo_url.startsWith('data:image/') || s.logo_url.startsWith('http'))) {
+          updateProfileLogo(s.logo_url);
+        }
       }
     } catch (_e) {
       // ignore network glitches
@@ -93,6 +144,9 @@ export default function App() {
     setCurrentOrg(targetOrg);
     localStorage.setItem('billdesk_org', JSON.stringify(targetOrg));
     localStorage.setItem('billdesk_org_id', targetOrg.orgId);
+    if (targetOrg?.orgState) {
+      localStorage.setItem('billdesk_org_state', targetOrg.orgState);
+    }
 
     // Update currentUser's role for this organization if present
     if (currentUser && targetOrg.role) {
@@ -248,6 +302,9 @@ export default function App() {
     localStorage.setItem('billdesk_user', JSON.stringify(data.user));
     localStorage.setItem('billdesk_org', JSON.stringify(data.org));
     localStorage.setItem('billdesk_org_id', data.org?.orgId || 'default');
+    if (data.org?.orgState) {
+      localStorage.setItem('billdesk_org_state', data.org.orgState);
+    }
     localStorage.setItem('billdesk_must_change_pwd', data.mustChangePassword ? 'true' : 'false');
 
     if (data.permissions) {
@@ -288,6 +345,7 @@ export default function App() {
 
     localStorage.removeItem('billdesk_auth_token');
     localStorage.removeItem('billdesk_org_id');
+    localStorage.removeItem('billdesk_org_state');
     localStorage.removeItem('billdesk_user');
     localStorage.removeItem('billdesk_org');
     localStorage.removeItem('billdesk_must_change_pwd');
@@ -442,7 +500,11 @@ export default function App() {
               )}
 
               {activeTab === 'settings' && canView('settings') && (
-                <SettingsView onSettingsSaved={handleTriggerRefresh} canDo={canDo} />
+                <SettingsView
+                  onSettingsSaved={handleSettingsSaved}
+                  onLogoPreviewChange={updateProfileLogo}
+                  canDo={canDo}
+                />
               )}
             </>
           )}

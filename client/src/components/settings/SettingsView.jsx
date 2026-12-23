@@ -19,7 +19,7 @@ import TeamManagementTab from './TeamManagementTab';
 import RolesPermissionsTab from './RolesPermissionsTab';
 import { INDIAN_STATES } from '../../utils/indianStates';
 
-export default function SettingsView({ onSettingsSaved, canDo = () => true }) {
+export default function SettingsView({ onSettingsSaved, onLogoPreviewChange, canDo = () => true }) {
   const [activeSubTab, setActiveSubTab] = useState('org'); // 'org' | 'team' | 'roles'
   const [settings, setSettings] = useState({
     org_name: '',
@@ -65,6 +65,7 @@ export default function SettingsView({ onSettingsSaved, canDo = () => true }) {
       const base64Data = event.target?.result;
       if (base64Data) {
         handleChange('logo_url', base64Data);
+        if (onLogoPreviewChange) onLogoPreviewChange(base64Data);
         setErrorMsg('');
       }
     };
@@ -73,6 +74,7 @@ export default function SettingsView({ onSettingsSaved, canDo = () => true }) {
 
   function handleRemoveLogo() {
     handleChange('logo_url', '');
+    if (onLogoPreviewChange) onLogoPreviewChange('');
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
@@ -80,17 +82,46 @@ export default function SettingsView({ onSettingsSaved, canDo = () => true }) {
 
   async function loadSettings() {
     setLoading(true);
+    let savedOrg = null;
+    try {
+      const rawOrg = localStorage.getItem('billdesk_org');
+      if (rawOrg) savedOrg = JSON.parse(rawOrg);
+    } catch (_e) {}
+    const savedOrgState = localStorage.getItem('billdesk_org_state') || '';
+
     try {
       const res = await api.getSettings();
-      if (res.data) {
-        const sanitized = { ...res.data };
-        if (sanitized.org_name === 'Your Company Name') sanitized.org_name = '';
-        if (sanitized.org_address === 'Street, City, State, PIN, Country') sanitized.org_address = '';
-        if (sanitized.org_gstin === 'your GSTIN') sanitized.org_gstin = '';
-        setSettings((prev) => ({ ...prev, ...sanitized }));
+      const sanitized = { ...(res.data || {}) };
+      if (sanitized.org_name === 'Your Company Name') sanitized.org_name = '';
+      if (sanitized.org_address === 'Street, City, State, PIN, Country') sanitized.org_address = '';
+      if (sanitized.org_gstin === 'your GSTIN') sanitized.org_gstin = '';
+      if (sanitized.logo_url === '(link to your logo image)') sanitized.logo_url = '';
+
+      if (!sanitized.org_name && savedOrg?.orgName) sanitized.org_name = savedOrg.orgName;
+      if (!sanitized.org_phone && savedOrg?.phone) sanitized.org_phone = savedOrg.phone;
+      if (!sanitized.org_email && savedOrg?.email) sanitized.org_email = savedOrg.email;
+      if (!sanitized.org_gstin && savedOrg?.gstin) sanitized.org_gstin = savedOrg.gstin;
+      if (!sanitized.org_address && savedOrg?.address) sanitized.org_address = savedOrg.address;
+      if ((!sanitized.org_state || sanitized.org_state === 'Delhi') && (savedOrg?.orgState || savedOrgState)) {
+        sanitized.org_state = savedOrg?.orgState || savedOrgState;
       }
+      if (!sanitized.logo_url && savedOrg?.logo) sanitized.logo_url = savedOrg.logo;
+
+      setSettings((prev) => ({ ...prev, ...sanitized }));
     } catch (err) {
       console.error('Failed to load settings:', err);
+      if (savedOrg) {
+        setSettings((prev) => ({
+          ...prev,
+          org_name: prev.org_name || savedOrg.orgName || '',
+          org_phone: prev.org_phone || savedOrg.phone || '',
+          org_email: prev.org_email || savedOrg.email || '',
+          org_gstin: prev.org_gstin || savedOrg.gstin || '',
+          org_address: prev.org_address || savedOrg.address || '',
+          org_state: savedOrg.orgState || savedOrgState || prev.org_state,
+          logo_url: prev.logo_url && prev.logo_url !== '(link to your logo image)' ? prev.logo_url : (savedOrg.logo || ''),
+        }));
+      }
     } finally {
       setLoading(false);
     }
@@ -151,7 +182,6 @@ export default function SettingsView({ onSettingsSaved, canDo = () => true }) {
             className="btn btn-primary"
             onClick={handleSubmit}
             disabled={saving}
-            style={{ backgroundColor: settings.brand_color || '#0B2F93' }}
           >
             <Save size={16} /> {saving ? 'Saving...' : 'Save Settings'}
           </button>
@@ -266,43 +296,21 @@ export default function SettingsView({ onSettingsSaved, canDo = () => true }) {
             </div>
           </div>
 
-          <div className="form-grid-2">
-            <div className="form-group">
-              <label className="form-label">State of Registration (org_state)</label>
-              <select
-                name="org_state"
-                className="form-input"
-                value={settings.org_state || 'Delhi'}
-                onChange={(e) => handleChange('org_state', e.target.value)}
-                style={{ cursor: 'pointer' }}
-              >
-                {INDIAN_STATES.map((st) => (
-                  <option key={st} value={st}>
-                    {st}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="form-group">
-              <label className="form-label">Brand Color (brand_color)</label>
-              <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                <input
-                  type="color"
-                  value={settings.brand_color || '#0B2F93'}
-                  onChange={(e) => handleChange('brand_color', e.target.value)}
-                  style={{ width: '42px', height: '38px', padding: '2px', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-light)', cursor: 'pointer' }}
-                />
-                <input
-                  type="text"
-                  name="brand_color"
-                  className="form-input"
-                  style={{ fontFamily: 'monospace' }}
-                  value={settings.brand_color}
-                  onChange={(e) => handleChange('brand_color', e.target.value)}
-                />
-              </div>
-            </div>
+          <div className="form-group">
+            <label className="form-label">State of Registration (org_state)</label>
+            <select
+              name="org_state"
+              className="form-input"
+              value={settings.org_state || 'Delhi'}
+              onChange={(e) => handleChange('org_state', e.target.value)}
+              style={{ cursor: 'pointer' }}
+            >
+              {INDIAN_STATES.map((st) => (
+                <option key={st} value={st}>
+                  {st}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div className="form-group">

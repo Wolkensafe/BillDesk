@@ -12,6 +12,8 @@ const path = require('path');
 const crypto = require('crypto');
 const db = require('../db');
 const otpService = require('./otpService');
+const sqlite = require('./sqlite');
+const settingsService = require('./settingsService');
 const { hashPassword, verifyPassword, needsRehash } = require('../utils/password');
 const { createClient } = require('@supabase/supabase-js');
 const { SUPABASE_URL, SUPABASE_SECRET_KEY, SUPABASE_PUBLISHABLE_KEY } = require('../config/supabaseConfig');
@@ -182,12 +184,14 @@ async function signupOrganization({
   verificationToken,
   logo = '',
   orgName = '',
+  orgState = '',
   contactName = '',
   address = '',
   gstin = '',
 }) {
   const cleanUsername = String(username || contactName || '').trim();
   const cleanOrgName = String(orgName || cleanUsername || 'Organization').trim();
+  const cleanOrgState = String(orgState || 'Delhi').trim() || 'Delhi';
   const cleanEmail = String(email || '').trim().toLowerCase();
   const cleanPhone = String(phone || '').replace(/[^\d+]/g, '').trim();
   const cleanLogo = String(logo || '').trim();
@@ -252,6 +256,22 @@ async function signupOrganization({
   saveOrg(newOrg);
   await upsertOrgToSupabase(newOrg);
 
+  try {
+    await sqlite.runWithTenant({ orgId: newOrg.orgId }, () =>
+      settingsService.updateSettings({
+        org_name: cleanOrgName,
+        org_state: cleanOrgState,
+        org_phone: cleanPhone,
+        org_email: cleanEmail,
+        ...(newOrg.address ? { org_address: newOrg.address } : {}),
+        ...(newOrg.gstin ? { org_gstin: newOrg.gstin } : {}),
+        ...(cleanLogo ? { logo_url: cleanLogo } : {}),
+      })
+    );
+  } catch (err) {
+    console.warn('[signupOrganization] Could not persist initial org settings:', err.message);
+  }
+
   const rbacService = require('./rbacService');
   try {
     rbacService.seedDefaultRoles(newOrg.orgId);
@@ -281,7 +301,7 @@ async function signupOrganization({
         logo: newOrg.logo || '',
         role: 'owner',
       },
-      org: sanitizeOrg(newOrg),
+      org: { ...sanitizeOrg(newOrg), orgState: cleanOrgState },
       userOrganizations: userOrgs,
       permissions: ownerPermissions,
       mustChangePassword: false,
@@ -311,6 +331,7 @@ async function login({ userId, password }) {
     db.prepare('UPDATE org_members SET session_token = ? WHERE member_id = ?').run(sessionToken, memberLogin.member.memberId);
     const org = getAllOrgs().find((o) => o.orgId === memberLogin.orgId);
     const userOrgs = getUserOrganizations(memberLogin.member.employeeId || memberLogin.member.email);
+    const resolvedOrgState = await getOrgStateFromSettings(memberLogin.orgId);
 
     return {
       token: sessionToken,
@@ -325,7 +346,9 @@ async function login({ userId, password }) {
         role: memberLogin.member.roleName || 'member',
         memberId: memberLogin.member.memberId,
       },
-      org: org ? sanitizeOrg(org) : { orgId: memberLogin.orgId, orgName: memberLogin.orgName, logo: memberLogin.orgLogo },
+      org: org
+        ? { ...sanitizeOrg(org), orgState: resolvedOrgState }
+        : { orgId: memberLogin.orgId, orgName: memberLogin.orgName, orgState: resolvedOrgState, logo: memberLogin.orgLogo },
       userOrganizations: userOrgs,
       permissions: memberLogin.permissions,
       mustChangePassword: Boolean(memberLogin.member.mustChangePassword),
@@ -374,6 +397,7 @@ async function login({ userId, password }) {
   await upsertOrgToSupabase(org);
 
   const userOrgs = getUserOrganizations(org.email);
+  const resolvedOrgState = await getOrgStateFromSettings(org.orgId);
 
   return {
     token: sessionToken,
@@ -386,7 +410,7 @@ async function login({ userId, password }) {
       logo: org.logo || '',
       role: 'owner',
     },
-    org: sanitizeOrg(org),
+    org: { ...sanitizeOrg(org), orgState: resolvedOrgState },
     userOrganizations: userOrgs,
     permissions: ownerPermissions,
     mustChangePassword: Boolean(org.mustChangePassword),
@@ -548,6 +572,15 @@ async function findByTokenAsync(token) {
 /**
  * Helper to remove sensitive password fields
  */
+async function getOrgStateFromSettings(orgId) {
+  try {
+    const settings = await sqlite.runWithTenant({ orgId }, () => settingsService.getSettings());
+    return String(settings?.org_state || 'Delhi').trim() || 'Delhi';
+  } catch (_err) {
+    return 'Delhi';
+  }
+}
+
 function sanitizeOrg(org) {
   const { passwordHash, approvalToken, currentSessionToken, ...safe } = org;
   return safe;

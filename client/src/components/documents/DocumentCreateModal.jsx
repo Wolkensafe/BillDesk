@@ -374,7 +374,8 @@ export default function DocumentCreateModal({
   }
 
   // --- GST and Financial Calculations ---
-  const orgState = (settings?.org_state || 'Delhi').trim().toLowerCase();
+  const resolvedOrgState = (settings?.org_state || defaultOrgState || 'Delhi').trim();
+  const orgState = resolvedOrgState.toLowerCase();
   const supplyState = (placeOfSupply || 'Delhi').trim().toLowerCase();
   const isInterState = orgState !== supplyState;
   const effectiveTaxType = isInterState ? 'INTER_STATE' : 'INTRA_STATE';
@@ -1048,7 +1049,7 @@ export default function DocumentCreateModal({
             <div style={{ fontSize: '0.8rem', color: '#64748b' }}>
               <strong>Tax Mode:</strong> {isInterState ? 'Inter-State (IGST)' : 'Intra-State (CGST + SGST)'}
               <div style={{ marginTop: '2px' }}>
-                State: <em>{placeOfSupply}</em> (Origin: <em>{settings?.org_state || 'Delhi'}</em>)
+                State: <em>{placeOfSupply}</em> (Origin: <em>{resolvedOrgState}</em>)
               </div>
             </div>
           </div>

@@ -185,7 +185,11 @@ export default function DocumentViewPage({
     settings?.org_gstin?.trim() ||
     '';
 
-  const orgState = settings?.org_state?.trim() || 'Delhi';
+  const orgState =
+    settings?.org_state?.trim() ||
+    savedOrg?.orgState?.trim() ||
+    localStorage.getItem('billdesk_org_state') ||
+    'Delhi';
   const orgPhone = settings?.org_phone?.trim() || savedOrg?.phone?.trim() || '';
   const orgEmail = settings?.org_email?.trim() || savedOrg?.email?.trim() || '';
   const logoUrl =

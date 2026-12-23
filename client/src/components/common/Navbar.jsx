@@ -115,6 +115,9 @@ export default function Navbar({
   const cleanOrgName = getCleanOrgName(currentOrg);
   const displayName = getDisplayName(currentUser);
   const initials = getUserInitials(currentUser);
+  const profileImage = [currentUser?.logo, currentOrg?.logo, currentOrg?.logo_url].find(
+    (src) => typeof src === 'string' && (src.startsWith('data:image/') || src.startsWith('http'))
+  );
   const isOwner = currentUser?.role === 'owner' || currentUser?.role === 'ORG_ADMIN' || (!currentUser?.memberId && currentUser?.role !== 'viewer' && currentUser?.role !== 'accountant' && currentUser?.role !== 'manager' && currentUser?.role !== 'admin');
   const displayRole = currentUser?.role ? currentUser.role.charAt(0).toUpperCase() + currentUser.role.slice(1) : (isOwner ? 'Owner' : 'Member');
 
@@ -292,7 +295,7 @@ export default function Navbar({
                     width: '42px',
                     height: '42px',
                     borderRadius: '50%',
-                    background: 'linear-gradient(135deg, #4f46e5 0%, #3730a3 100%)',
+                    background: profileImage ? '#ffffff' : 'linear-gradient(135deg, #4f46e5 0%, #3730a3 100%)',
                     color: '#ffffff',
                     display: 'flex',
                     alignItems: 'center',
@@ -302,9 +305,18 @@ export default function Navbar({
                     letterSpacing: '0.04em',
                     boxShadow: '0 2px 6px rgba(0, 0, 0, 0.25)',
                     flexShrink: 0,
+                    overflow: 'hidden',
                   }}
                 >
-                  {initials}
+                  {profileImage ? (
+                    <img
+                      src={profileImage}
+                      alt={displayName}
+                      style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: '50%' }}
+                    />
+                  ) : (
+                    initials
+                  )}
                 </div>
                 <ChevronDown size={14} color="#94a3b8" />
               </button>
@@ -322,7 +334,7 @@ export default function Navbar({
                           width: '40px',
                           height: '40px',
                           borderRadius: '50%',
-                          background: 'linear-gradient(135deg, #4f46e5 0%, #3730a3 100%)',
+                          background: profileImage ? '#ffffff' : 'linear-gradient(135deg, #4f46e5 0%, #3730a3 100%)',
                           color: '#ffffff',
                           display: 'flex',
                           alignItems: 'center',
@@ -331,9 +343,18 @@ export default function Navbar({
                           fontSize: '0.95rem',
                           flexShrink: 0,
                           boxShadow: '0 2px 5px rgba(79, 70, 229, 0.3)',
+                          overflow: 'hidden',
                         }}
                       >
-                        {initials}
+                        {profileImage ? (
+                          <img
+                            src={profileImage}
+                            alt={displayName}
+                            style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: '50%' }}
+                          />
+                        ) : (
+                          initials
+                        )}
                       </div>
                       <div style={{ minWidth: 0, flex: 1 }}>
                         <div
