@@ -1,19 +1,24 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { formatCurrency } from '../../utils/formatters';
+
+const MAX_VISIBLE_ITEMS = 12;
 
 /**
  * Autocomplete — floating popup rendered via React Portal so it always
  * escapes table cells, modals, and overflow:hidden containers.
  *
- * The popup is positioned with fixed coordinates derived from the input's
- * bounding rect, so it floats above everything else on the page.
+ * Optimized for large catalogs (1,000+ items & rows):
+ * - Filters lazily only when the popup is open.
+ * - Ranks exact ID/name matches first, then prefix matches, then substring matches.
+ * - Keeps keyboard highlightIndex strictly within the rendered slice.
  */
 export default function Autocomplete({
   items = [],
   value = '',
   onChange,
   onSelect,
+  onBlur,
   placeholder = 'Type to search...',
   displayKey = 'name',
   secondaryKey = 'product_id',
@@ -28,14 +33,38 @@ export default function Autocomplete({
   const inputRef = useRef(null);
   const popupRef = useRef(null);
 
-  // Filter matching items
-  const filtered = items.filter((item) => {
-    if (!value || typeof value !== 'string') return true;
-    const query = value.toLowerCase().trim();
-    return filterKeys.some((k) =>
-      String(item[k] || '').toLowerCase().includes(query)
-    );
-  });
+  // Compute relevance-ranked top matches only when open
+  const visibleItems = useMemo(() => {
+    if (!isOpen) return [];
+    const query = typeof value === 'string' ? value.toLowerCase().trim() : '';
+    if (!query) return items.slice(0, MAX_VISIBLE_ITEMS);
+
+    const exact = [];
+    const idPrefix = [];
+    const namePrefix = [];
+    const substring = [];
+
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i];
+      const secVal = String(item[secondaryKey] || '').toLowerCase();
+      const dispVal = String(item[displayKey] || '').toLowerCase();
+
+      if (secVal === query || dispVal === query) {
+        exact.push(item);
+      } else if (secVal && secVal.startsWith(query)) {
+        if (idPrefix.length < MAX_VISIBLE_ITEMS) idPrefix.push(item);
+      } else if (dispVal && dispVal.startsWith(query)) {
+        if (namePrefix.length < MAX_VISIBLE_ITEMS) namePrefix.push(item);
+      } else if (
+        exact.length + idPrefix.length + namePrefix.length + substring.length < MAX_VISIBLE_ITEMS &&
+        filterKeys.some((k) => String(item[k] || '').toLowerCase().includes(query))
+      ) {
+        substring.push(item);
+      }
+    }
+
+    return [...exact, ...idPrefix, ...namePrefix, ...substring].slice(0, MAX_VISIBLE_ITEMS);
+  }, [isOpen, items, value, displayKey, secondaryKey, filterKeys]);
 
   // Reposition popup relative to the input element
   const reposition = useCallback(() => {
@@ -43,7 +72,7 @@ export default function Autocomplete({
     const rect = inputRef.current.getBoundingClientRect();
     const spaceBelow = window.innerHeight - rect.bottom;
     const spaceAbove = rect.top;
-    const popupH = Math.min(filtered.length * 72, 280);
+    const popupH = Math.min(visibleItems.length * 72, 280);
 
     // Prefer below; flip above if not enough space
     const showAbove = spaceBelow < popupH + 8 && spaceAbove > popupH + 8;
@@ -57,7 +86,7 @@ export default function Autocomplete({
         ? { bottom: window.innerHeight - rect.top + 4 }
         : { top: rect.bottom + 4 }),
     });
-  }, [filtered.length]);
+  }, [visibleItems.length]);
 
   function openPopup() {
     reposition();
@@ -96,16 +125,18 @@ export default function Autocomplete({
       openPopup();
       return;
     }
+    const len = visibleItems.length;
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      setHighlightIndex((prev) => (prev + 1) % (filtered.length || 1));
+      if (len > 0) setHighlightIndex((prev) => (prev + 1) % len);
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
-      setHighlightIndex((prev) => (prev - 1 + filtered.length) % (filtered.length || 1));
+      if (len > 0) setHighlightIndex((prev) => (prev - 1 + len) % len);
     } else if (e.key === 'Enter') {
-      if (isOpen && filtered[highlightIndex]) {
+      const target = visibleItems[highlightIndex] || visibleItems[0];
+      if (isOpen && target) {
         e.preventDefault();
-        handleSelectItem(filtered[highlightIndex]);
+        handleSelectItem(target);
       }
     } else if (e.key === 'Escape') {
       setIsOpen(false);
@@ -118,13 +149,13 @@ export default function Autocomplete({
     setIsOpen(false);
   }
 
-  const popup = isOpen && filtered.length > 0 && createPortal(
+  const popup = isOpen && visibleItems.length > 0 && createPortal(
     <div
       ref={popupRef}
       className="autocomplete-popup"
       style={popupStyle}
     >
-      {filtered.slice(0, 10).map((item, index) => {
+      {visibleItems.map((item, index) => {
         const disabled = Boolean(isOptionDisabled && isOptionDisabled(item));
         return (
         <div
@@ -192,6 +223,9 @@ export default function Autocomplete({
           openPopup();
         }}
         onFocus={openPopup}
+        onBlur={() => {
+          if (onBlur) onBlur();
+        }}
         onKeyDown={handleKeyDown}
         placeholder={placeholder}
         autoComplete="off"
