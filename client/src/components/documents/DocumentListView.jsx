@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Plus, Search, Eye, ArrowRightCircle, CheckCircle, FileText, Download, Edit2 } from 'lucide-react';
+import { Plus, Search, Eye, ArrowRightCircle, Download, Edit2 } from 'lucide-react';
 import { api } from '../../api';
 import { formatCurrency } from '../../utils/formatters';
 import BulkExportModal from './BulkExportModal';

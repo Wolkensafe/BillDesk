@@ -384,10 +384,6 @@ export default function DocumentCreateModal({
   const allSelected = populatedItems.length > 0 && populatedItems.every((i) => i.selected);
   const selectedCount = populatedItems.filter((i) => i.selected).length;
 
-  const subtotal = items.reduce(
-    (sum, item) => sum + Math.round((parseFloat(item.qty) || 0) * (parseFloat(item.unit_price) || 0) * 100) / 100,
-    0
-  );
   const discountAmount = Math.round(
     items.reduce((sum, item) => sum + (parseFloat(item.discount_amount) || 0), 0) * 100
   ) / 100;
@@ -409,10 +405,6 @@ export default function DocumentCreateModal({
 
   const roundedTaxAmount = Math.round(totalCalculatedTax * 100) / 100;
   const basePriceSubtotal = Math.max(0, Math.round((grandTotal - roundedTaxAmount) * 100) / 100);
-
-  const cgstAmount = isInterState ? 0 : Math.round((roundedTaxAmount / 2) * 100) / 100;
-  const sgstAmount = isInterState ? 0 : Math.round((roundedTaxAmount - cgstAmount) * 100) / 100;
-  const igstAmount = isInterState ? roundedTaxAmount : 0;
 
   async function handleSubmit(e) {
     if (e && e.preventDefault) e.preventDefault();

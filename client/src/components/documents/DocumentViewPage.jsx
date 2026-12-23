@@ -192,10 +192,6 @@ export default function DocumentViewPage({
     'Delhi';
   const orgPhone = settings?.org_phone?.trim() || savedOrg?.phone?.trim() || '';
   const orgEmail = settings?.org_email?.trim() || savedOrg?.email?.trim() || '';
-  const logoUrl =
-    settings?.logo_url && (settings.logo_url.startsWith('http') || settings.logo_url.startsWith('data:'))
-      ? settings.logo_url
-      : null;
 
   // Document details & fallbacks
   const customerName = doc.customer_name?.trim() || 'Walk-in Customer';
@@ -220,13 +216,6 @@ export default function DocumentViewPage({
   const baseSubtotal = doc.taxable_amount !== undefined 
     ? doc.taxable_amount 
     : Math.max(0, Math.round(((doc.total || subtotal) - totalTax) * 100) / 100);
-
-  const balanceDue =
-    doc.balance_due !== undefined
-      ? doc.balance_due
-      : doc.status === 'PAID'
-      ? 0
-      : doc.total;
 
   const amountInWords = numberToWordsINR(doc.total);
 

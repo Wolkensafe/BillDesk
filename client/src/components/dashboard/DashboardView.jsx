@@ -10,15 +10,11 @@ import {
   ArrowRight,
   Eye,
   CheckCircle2,
-  Database,
-  Layers,
-  ArrowUpRight,
 } from 'lucide-react';
 import { formatCurrency } from '../../utils/formatters';
 
 export default function DashboardView({
   dashboardData,
-  systemStatus,
   onOpenCreate,
   onViewDoc,
   setActiveTab,

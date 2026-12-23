@@ -5,7 +5,7 @@
  * Rule: any action other than "view" requires "view" on that module.
  */
 
-import { useMemo, useCallback } from 'react';
+import { useCallback } from 'react';
 import { hasPermission, MODULE_REGISTRY } from '../config/moduleRegistry';
 
 export function usePermissions(permissions, userRoleOrUser, isGuest = false) {

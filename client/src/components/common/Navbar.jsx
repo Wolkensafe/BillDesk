@@ -4,8 +4,6 @@ import {
   LogOut,
   LogIn,
   KeyRound,
-  User,
-  Shield,
   ChevronDown,
   Check,
 } from 'lucide-react';
@@ -118,8 +116,6 @@ export default function Navbar({
   const profileImage = [currentUser?.logo, currentOrg?.logo, currentOrg?.logo_url].find(
     (src) => typeof src === 'string' && (src.startsWith('data:image/') || src.startsWith('http'))
   );
-  const isOwner = currentUser?.role === 'owner' || currentUser?.role === 'ORG_ADMIN' || (!currentUser?.memberId && currentUser?.role !== 'viewer' && currentUser?.role !== 'accountant' && currentUser?.role !== 'manager' && currentUser?.role !== 'admin');
-  const displayRole = currentUser?.role ? currentUser.role.charAt(0).toUpperCase() + currentUser.role.slice(1) : (isOwner ? 'Owner' : 'Member');
 
   return (
     <header className="top-navbar-container no-print">

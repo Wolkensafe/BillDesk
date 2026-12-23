@@ -7,9 +7,6 @@ import {
   CheckCircle2,
   AlertCircle,
   Shield,
-  KeyRound,
-  Mail,
-  Phone,
 } from 'lucide-react';
 import Modal from '../common/Modal';
 import { api } from '../../api';

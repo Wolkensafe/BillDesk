@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Printer, ArrowRightCircle, CheckCircle, FileText, Download } from 'lucide-react';
+import { Printer, ArrowRightCircle, CheckCircle } from 'lucide-react';
 import Modal from '../common/Modal';
 import { api } from '../../api';
 import { formatCurrency } from '../../utils/formatters';
