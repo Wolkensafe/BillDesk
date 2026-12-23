@@ -1013,7 +1013,7 @@ tr.row-low-stock td:first-child {
   box-shadow:
     0 8px 24px rgba(15, 23, 42, 0.12),
     0 2px 6px rgba(15, 23, 42, 0.07);
-  max-height: 280px;
+  max-height: min(420px, 55vh);
   overflow-y: auto;
   /* z-index & position set inline from JS */
   animation: acPopIn 0.12s ease;
@@ -1025,7 +1025,7 @@ tr.row-low-stock td:first-child {
 }
 
 .autocomplete-item {
-  padding: 0.65rem 0.9rem;
+  padding: 0.5rem 0.85rem;
   cursor: pointer;
   display: flex;
   align-items: center;

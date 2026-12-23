@@ -2,7 +2,7 @@ import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react'
 import { createPortal } from 'react-dom';
 import { formatCurrency } from '../../utils/formatters';
 
-const MAX_VISIBLE_ITEMS = 12;
+const MAX_VISIBLE_ITEMS = 50;
 
 /**
  * Autocomplete — floating popup rendered via React Portal so it always
@@ -26,9 +26,11 @@ export default function Autocomplete({
   renderItem,
   isOptionDisabled,
   disabledLabel = 'Out of Stock',
+  exactMatchKey,
 }) {
   const [isOpen, setIsOpen] = useState(false);
   const [highlightIndex, setHighlightIndex] = useState(0);
+  const [hasNavigated, setHasNavigated] = useState(false);
   const [popupStyle, setPopupStyle] = useState({});
   const inputRef = useRef(null);
   const popupRef = useRef(null);
@@ -43,17 +45,19 @@ export default function Autocomplete({
     const idPrefix = [];
     const namePrefix = [];
     const substring = [];
+    const checkSecondary = secondaryKey && filterKeys.includes(secondaryKey);
+    const checkDisplay = displayKey && filterKeys.includes(displayKey);
 
     for (let i = 0; i < items.length; i += 1) {
       const item = items[i];
-      const secVal = String(item[secondaryKey] || '').toLowerCase();
-      const dispVal = String(item[displayKey] || '').toLowerCase();
+      const secVal = checkSecondary ? String(item[secondaryKey] || '').trim().toLowerCase() : '';
+      const dispVal = checkDisplay ? String(item[displayKey] || '').trim().toLowerCase() : '';
 
-      if (secVal === query || dispVal === query) {
+      if ((checkSecondary && secVal === query) || (checkDisplay && dispVal === query)) {
         exact.push(item);
-      } else if (secVal && secVal.startsWith(query)) {
+      } else if (checkSecondary && secVal && secVal.startsWith(query)) {
         if (idPrefix.length < MAX_VISIBLE_ITEMS) idPrefix.push(item);
-      } else if (dispVal && dispVal.startsWith(query)) {
+      } else if (checkDisplay && dispVal && dispVal.startsWith(query)) {
         if (namePrefix.length < MAX_VISIBLE_ITEMS) namePrefix.push(item);
       } else if (
         exact.length + idPrefix.length + namePrefix.length + substring.length < MAX_VISIBLE_ITEMS &&
@@ -72,7 +76,7 @@ export default function Autocomplete({
     const rect = inputRef.current.getBoundingClientRect();
     const spaceBelow = window.innerHeight - rect.bottom;
     const spaceAbove = rect.top;
-    const popupH = Math.min(visibleItems.length * 72, 280);
+    const popupH = Math.min(visibleItems.length * 56, 420);
 
     // Prefer below; flip above if not enough space
     const showAbove = spaceBelow < popupH + 8 && spaceAbove > popupH + 8;
@@ -92,6 +96,7 @@ export default function Autocomplete({
     reposition();
     setIsOpen(true);
     setHighlightIndex(0);
+    setHasNavigated(false);
   }
 
   // Close on outside click
@@ -128,13 +133,27 @@ export default function Autocomplete({
     const len = visibleItems.length;
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      if (len > 0) setHighlightIndex((prev) => (prev + 1) % len);
+      if (len > 0) {
+        setHighlightIndex((prev) => (prev + 1) % len);
+        setHasNavigated(true);
+      }
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
-      if (len > 0) setHighlightIndex((prev) => (prev - 1 + len) % len);
+      if (len > 0) {
+        setHighlightIndex((prev) => (prev - 1 + len) % len);
+        setHasNavigated(true);
+      }
     } else if (e.key === 'Enter') {
       const target = visibleItems[highlightIndex] || visibleItems[0];
       if (isOpen && target) {
+        if (exactMatchKey && !hasNavigated) {
+          const query = String(value || '').trim().toLowerCase();
+          const targetKey = String(target[exactMatchKey] || '').trim().toLowerCase();
+          if (!query || targetKey !== query) {
+            e.preventDefault();
+            return;
+          }
+        }
         e.preventDefault();
         handleSelectItem(target);
       }

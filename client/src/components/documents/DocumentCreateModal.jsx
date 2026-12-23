@@ -801,9 +801,11 @@ export default function DocumentCreateModal({
               value={productSearch}
               onChange={handleProductSearchChange}
               onSelect={addProductToInvoice}
-              placeholder="Enter complete Product ID or search by Product Name..."
+              placeholder="Enter complete Product ID..."
               displayKey="name"
               secondaryKey="product_id"
+              filterKeys={['product_id']}
+              exactMatchKey="product_id"
               isOptionDisabled={
                 docType === 'INVOICE' || docType === 'MEMO'
                   ? (prod) => (parseFloat(prod.stock_qty) || 0) <= 0
