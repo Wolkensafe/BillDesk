@@ -28,6 +28,7 @@ export const MODULE_REGISTRY = {
       { key: 'mark_paid', label: 'Mark as Paid / Toggle Status' },
       { key: 'cancel', label: 'Cancel Invoice' },
       { key: 'delete', label: 'Delete Invoice' },
+      { key: 'export', label: 'Bulk Export (Excel / PDF)' },
     ],
   },
   estimates: {
@@ -62,26 +63,16 @@ export const MODULE_REGISTRY = {
       { key: 'create', label: 'Add Product' },
       { key: 'edit', label: 'Edit Product' },
       { key: 'delete', label: 'Delete Product' },
-      { key: 'adjust_stock', label: 'Adjust Stock (Quick +10 / -1)' },
       { key: 'view_movement_logs', label: 'View Movement Logs' },
     ],
   },
-  approvals: {
-    key: 'approvals',
-    label: 'Approvals',
-    sidebarItem: 'Approvals button',
+  analytics: {
+    key: 'analytics',
+    label: 'Analytics',
+    sidebarItem: 'Analytics',
     actions: [
-      { key: 'view', label: 'View Approvals' },
-      { key: 'approve_reject', label: 'Approve / Reject' },
-    ],
-  },
-  sync: {
-    key: 'sync',
-    label: 'Sync',
-    sidebarItem: 'Sync button',
-    actions: [
-      { key: 'view', label: 'View Sync Status' },
-      { key: 'run_sync', label: 'Run Sync' },
+      { key: 'view', label: 'View Analytics' },
+      { key: 'export', label: 'Export Reports (Excel / PDF)' },
     ],
   },
   settings: {

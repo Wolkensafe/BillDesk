@@ -17,7 +17,7 @@ const MODULE_REGISTRY = {
   invoices: {
     label: 'Invoices',
     sidebarId: 'invoices',
-    actions: ['view', 'create', 'edit', 'mark_paid', 'cancel', 'delete'],
+    actions: ['view', 'create', 'edit', 'mark_paid', 'cancel', 'delete', 'export'],
   },
   estimates: {
     label: 'Estimates',
@@ -25,24 +25,19 @@ const MODULE_REGISTRY = {
     actions: ['view', 'create', 'edit', 'delete', 'convert_to_invoice'],
   },
   memos: {
-    label: 'Memos',
+    label: 'Cash Memos',
     sidebarId: 'memos',
     actions: ['view', 'create', 'edit', 'delete'],
   },
   inventory: {
     label: 'Inventory',
     sidebarId: 'inventory',
-    actions: ['view', 'create', 'edit', 'delete', 'adjust_stock', 'view_movement_logs'],
+    actions: ['view', 'create', 'edit', 'delete', 'view_movement_logs'],
   },
-  approvals: {
-    label: 'Approvals',
-    sidebarId: null, // rendered as sidebar footer button, not a nav item
-    actions: ['view', 'approve_reject'],
-  },
-  sync: {
-    label: 'Sync',
-    sidebarId: null, // rendered as sidebar footer button
-    actions: ['view', 'run_sync'],
+  analytics: {
+    label: 'Analytics',
+    sidebarId: 'analytics',
+    actions: ['view', 'export'],
   },
   settings: {
     label: 'Settings',
@@ -84,28 +79,28 @@ const DEFAULT_ROLES = {
     })(),
   },
   manager: {
-    description: 'Create, edit, and delete documents and inventory.',
+    description: 'Create, edit, and delete documents, inventory, and view analytics.',
     isSystem: true,
     permissions: {
       dashboard: ['view', 'view_financials'],
-      invoices: ['view', 'create', 'edit', 'mark_paid', 'delete'],
+      invoices: ['view', 'create', 'edit', 'mark_paid', 'delete', 'export'],
       estimates: ['view', 'create', 'edit', 'delete', 'convert_to_invoice'],
       memos: ['view', 'create', 'edit', 'delete'],
-      inventory: ['view', 'create', 'edit', 'delete', 'adjust_stock', 'view_movement_logs'],
-      approvals: ['view'],
-      sync: ['view', 'run_sync'],
+      inventory: ['view', 'create', 'edit', 'delete', 'view_movement_logs'],
+      analytics: ['view', 'export'],
       settings: ['view'],
     },
   },
   accountant: {
-    description: 'Financial documents and dashboard only.',
+    description: 'Financial documents, analytics, and dashboard.',
     isSystem: true,
     permissions: {
       dashboard: ['view', 'view_financials'],
-      invoices: ['view', 'create', 'mark_paid'],
+      invoices: ['view', 'create', 'mark_paid', 'export'],
       estimates: ['view', 'create'],
       memos: ['view'],
       inventory: ['view'],
+      analytics: ['view', 'export'],
     },
   },
   viewer: {
@@ -117,6 +112,7 @@ const DEFAULT_ROLES = {
       estimates: ['view'],
       memos: ['view'],
       inventory: ['view'],
+      analytics: ['view'],
     },
   },
 };

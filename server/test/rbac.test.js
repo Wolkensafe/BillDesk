@@ -18,12 +18,12 @@ const TEST_ORG = `test_org_${Date.now()}`;
 (async () => {
 try {
   // 1. Verify module registry structure
-  const expectedModules = ['dashboard', 'invoices', 'estimates', 'memos', 'inventory', 'approvals', 'sync', 'settings'];
+  const expectedModules = ['dashboard', 'invoices', 'estimates', 'memos', 'inventory', 'analytics', 'settings'];
   for (const m of expectedModules) {
     assert(MODULE_REGISTRY[m], `Missing module in registry: ${m}`);
     assert(MODULE_REGISTRY[m].actions.includes('view'), `Module ${m} must include 'view' action`);
   }
-  console.log('  ✅ Module registry defines all 8 required modules with valid actions');
+  console.log(`  ✅ Module registry defines all ${expectedModules.length} required modules with valid actions`);
 
   // 2. Test seeding default roles
   const seeded = rbac.seedDefaultRoles(TEST_ORG);

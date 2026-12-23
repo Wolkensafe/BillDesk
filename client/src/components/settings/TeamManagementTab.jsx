@@ -13,8 +13,9 @@ import {
 } from 'lucide-react';
 import Modal from '../common/Modal';
 import { api } from '../../api';
+import { MODULE_REGISTRY } from '../../config/moduleRegistry';
 
-export default function TeamManagementTab({ brandColor = '#0B2F93' }) {
+export default function TeamManagementTab({ onManageRoles }) {
   const [members, setMembers] = useState([]);
   const [roles, setRoles] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -165,7 +166,6 @@ export default function TeamManagementTab({ brandColor = '#0B2F93' }) {
           type="button"
           className="btn btn-primary"
           onClick={handleOpenAdd}
-          style={{ backgroundColor: brandColor }}
         >
           <UserPlus size={16} /> Add Team Member
         </button>
@@ -348,7 +348,6 @@ export default function TeamManagementTab({ brandColor = '#0B2F93' }) {
                 className="btn btn-primary"
                 onClick={handleSubmit}
                 disabled={submitting}
-                style={{ backgroundColor: brandColor }}
               >
                 {submitting ? 'Saving...' : modalMode === 'add' ? 'Add Member' : 'Save Changes'}
               </button>
@@ -395,38 +394,122 @@ export default function TeamManagementTab({ brandColor = '#0B2F93' }) {
             </div>
           </div>
 
-          <div className="form-grid-2">
-            <div className="form-group">
-              <label className="form-label">Assign Role *</label>
-              <select
-                className="form-select"
-                required
-                value={formData.roleId}
-                onChange={(e) => setFormData({ ...formData, roleId: e.target.value })}
-              >
-                <option value="">Select a role...</option>
-                {assignableRoles.map((r) => (
-                  <option key={r.roleId} value={r.roleId}>
-                    {r.name.toUpperCase()} {r.description ? `— ${r.description}` : ''}
-                  </option>
-                ))}
-              </select>
+          <div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.45rem' }}>
+              <label className="form-label" style={{ marginBottom: 0 }}>Assign Role & Permissions *</label>
+              {onManageRoles && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsModalOpen(false);
+                    onManageRoles();
+                  }}
+                  style={{
+                    border: 'none',
+                    background: 'transparent',
+                    color: 'var(--color-primary)',
+                    fontSize: '0.78rem',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                    padding: 0,
+                  }}
+                >
+                  Customize Roles →
+                </button>
+              )}
             </div>
 
-            {modalMode === 'edit' && (
-              <div className="form-group">
-                <label className="form-label">Status</label>
-                <select
-                  className="form-select"
-                  value={formData.status}
-                  onChange={(e) => setFormData({ ...formData, status: e.target.value })}
-                >
-                  <option value="ACTIVE">ACTIVE</option>
-                  <option value="DISABLED">DISABLED</option>
-                </select>
-              </div>
-            )}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '8px' }}>
+              {assignableRoles.map((r) => {
+                const isSelected = formData.roleId === r.roleId;
+                const enabledMods = Object.keys(r.permissions || {}).filter(
+                  (k) => Array.isArray(r.permissions[k]) && r.permissions[k].length > 0
+                ).length;
+                return (
+                  <button
+                    key={r.roleId}
+                    type="button"
+                    onClick={() => setFormData({ ...formData, roleId: r.roleId })}
+                    style={{
+                      textAlign: 'left',
+                      padding: '0.6rem 0.75rem',
+                      borderRadius: '8px',
+                      border: `1.5px solid ${isSelected ? 'var(--color-primary)' : '#e2e8f0'}`,
+                      background: isSelected ? '#eff6ff' : '#ffffff',
+                      cursor: 'pointer',
+                      transition: 'all 0.12s ease',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                      <span style={{ fontWeight: 700, fontSize: '0.85rem', textTransform: 'capitalize', color: isSelected ? '#1e40af' : 'var(--text-main)' }}>
+                        {r.name}
+                      </span>
+                      <span style={{ fontSize: '0.7rem', color: isSelected ? '#1d4ed8' : 'var(--text-muted)', fontWeight: 600 }}>
+                        {enabledMods} modules
+                      </span>
+                    </div>
+                    {r.description && (
+                      <div style={{ fontSize: '0.73rem', color: 'var(--text-secondary)', marginTop: '3px', lineHeight: 1.3 }}>
+                        {r.description}
+                      </div>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Live Selected Role Permissions Preview */}
+            {(() => {
+              const selectedRoleObj = assignableRoles.find((r) => r.roleId === formData.roleId);
+              if (!selectedRoleObj) return null;
+              const perms = selectedRoleObj.permissions || {};
+              const entries = Object.entries(MODULE_REGISTRY).filter(
+                ([modKey]) => Array.isArray(perms[modKey]) && perms[modKey].length > 0
+              );
+              return (
+                <div style={{ marginTop: '0.6rem', padding: '0.6rem 0.75rem', background: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
+                  <div style={{ fontSize: '0.73rem', fontWeight: 700, color: '#475569', marginBottom: '4px', textTransform: 'uppercase', letterSpacing: '0.03em' }}>
+                    Granted Permissions ({selectedRoleObj.name})
+                  </div>
+                  {entries.length === 0 ? (
+                    <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>No module permissions enabled for this role.</div>
+                  ) : (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                      {entries.map(([modKey, modDef]) => (
+                        <span
+                          key={modKey}
+                          style={{
+                            fontSize: '0.73rem',
+                            padding: '2px 8px',
+                            borderRadius: '999px',
+                            background: '#ffffff',
+                            border: '1px solid #cbd5e1',
+                            color: '#334155',
+                          }}
+                        >
+                          <strong>{modDef.label}:</strong> {perms[modKey].length}/{modDef.actions.length}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </div>
+
+          {modalMode === 'edit' && (
+            <div className="form-group" style={{ marginBottom: 0 }}>
+              <label className="form-label">Status</label>
+              <select
+                className="form-select"
+                value={formData.status}
+                onChange={(e) => setFormData({ ...formData, status: e.target.value })}
+              >
+                <option value="ACTIVE">ACTIVE</option>
+                <option value="DISABLED">DISABLED</option>
+              </select>
+            </div>
+          )}
 
           <div className="form-grid-2">
             <div className="form-group">

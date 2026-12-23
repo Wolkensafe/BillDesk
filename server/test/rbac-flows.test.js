@@ -262,7 +262,7 @@ async function runTests() {
     // Prohibited items
     assert.strictEqual(hasPermission(memberPerms, 'invoices', 'delete'), false);
     assert.strictEqual(hasPermission(memberPerms, 'inventory', 'create'), false);
-    assert.strictEqual(hasPermission(memberPerms, 'inventory', 'adjust_stock'), false);
+    assert.strictEqual(hasPermission(memberPerms, 'inventory', 'delete'), false);
     assert.strictEqual(hasPermission(memberPerms, 'settings', 'view'), false);
     assert.strictEqual(hasPermission(memberPerms, 'settings', 'manage_team'), false);
 

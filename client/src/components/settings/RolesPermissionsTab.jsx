@@ -23,7 +23,8 @@ const SHORT_ROLE_DESCRIPTIONS = {
   viewer: 'Read-only access',
 };
 
-export default function RolesPermissionsTab({ brandColor = '#0B2F93' }) {
+export default function RolesPermissionsTab() {
+  const totalModules = Object.keys(MODULE_REGISTRY).length;
   const [roles, setRoles] = useState([]);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
@@ -121,6 +122,37 @@ export default function RolesPermissionsTab({ brandColor = '#0B2F93' }) {
     });
   }
 
+  function handleToggleModuleAll(moduleKey, allActionKeys) {
+    if (selectedRole?.name === 'owner') return;
+    setRolePermissions((prev) => {
+      const current = prev[moduleKey] || [];
+      const isAllSelected = allActionKeys.every((k) => current.includes(k));
+      return {
+        ...prev,
+        [moduleKey]: isAllSelected ? [] : [...allActionKeys],
+      };
+    });
+  }
+
+  function applyPreset(preset) {
+    if (selectedRole?.name === 'owner') return;
+    if (preset === 'full') {
+      const next = {};
+      for (const [modKey, modDef] of Object.entries(MODULE_REGISTRY)) {
+        next[modKey] = modDef.actions.map((a) => a.key);
+      }
+      setRolePermissions(next);
+    } else if (preset === 'readonly') {
+      const next = {};
+      for (const modKey of Object.keys(MODULE_REGISTRY)) {
+        next[modKey] = ['view'];
+      }
+      setRolePermissions(next);
+    } else if (preset === 'clear') {
+      setRolePermissions({});
+    }
+  }
+
   async function handleSaveRole(e) {
     e.preventDefault();
     setModalError('');
@@ -190,7 +222,6 @@ export default function RolesPermissionsTab({ brandColor = '#0B2F93' }) {
           type="button"
           className="btn btn-primary"
           onClick={handleOpenCreate}
-          style={{ backgroundColor: brandColor }}
         >
           <Plus size={16} /> New Role
         </button>
@@ -272,7 +303,7 @@ export default function RolesPermissionsTab({ brandColor = '#0B2F93' }) {
                     </td>
                     <td style={{ whiteSpace: 'nowrap' }}>
                       <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>
-                        {r.name === 'owner' ? 'All 8' : `${modCount} / 8`}
+                        {r.name === 'owner' ? `All ${totalModules}` : `${modCount} / ${totalModules}`}
                       </span>
                     </td>
                     <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
@@ -342,7 +373,6 @@ export default function RolesPermissionsTab({ brandColor = '#0B2F93' }) {
                   className="btn btn-primary"
                   onClick={handleSaveRole}
                   disabled={submitting}
-                  style={{ backgroundColor: brandColor }}
                 >
                   {submitting ? 'Saving...' : 'Save Role Permissions'}
                 </button>
@@ -389,76 +419,134 @@ export default function RolesPermissionsTab({ brandColor = '#0B2F93' }) {
             </div>
           </div>
 
-          {/* Permission Matrix Table */}
+          {/* Optimized Permission Matrix */}
           <div style={{ border: '1px solid var(--border-light)', borderRadius: 'var(--radius-md)', overflow: 'hidden' }}>
-            <div style={{ padding: '0.75rem 1rem', background: '#f8fafc', borderBottom: '1px solid var(--border-light)', fontWeight: 700, fontSize: '0.85rem' }}>
-              Single Source of Truth Module Permissions
+            <div
+              style={{
+                padding: '0.65rem 1rem',
+                background: '#f8fafc',
+                borderBottom: '1px solid var(--border-light)',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: '8px',
+              }}
+            >
+              <span style={{ fontWeight: 700, fontSize: '0.85rem' }}>
+                Module Permissions ({Object.keys(rolePermissions).filter((k) => (rolePermissions[k] || []).length > 0).length} / {totalModules} modules)
+              </span>
+              {!isReadOnly && (
+                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => applyPreset('full')}
+                    style={{ fontSize: '0.75rem', padding: '3px 8px' }}
+                  >
+                    Full Access
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => applyPreset('readonly')}
+                    style={{ fontSize: '0.75rem', padding: '3px 8px' }}
+                  >
+                    Read-Only All
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => applyPreset('clear')}
+                    style={{ fontSize: '0.75rem', padding: '3px 8px' }}
+                  >
+                    Clear All
+                  </button>
+                </div>
+              )}
             </div>
-            <div style={{ overflowX: 'auto', maxHeight: '420px' }}>
-              <table style={{ margin: 0 }}>
-                <thead>
-                  <tr>
-                    <th style={{ width: '160px', whiteSpace: 'nowrap' }}>Module</th>
-                    <th>Available Actions & Permissions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {Object.entries(MODULE_REGISTRY).map(([modKey, modDef]) => {
-                    const activeActions = rolePermissions[modKey] || [];
-                    const hasView = activeActions.includes('view') || selectedRole?.name === 'owner';
+            <div style={{ overflowY: 'auto', maxHeight: '420px', padding: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+              {Object.entries(MODULE_REGISTRY).map(([modKey, modDef]) => {
+                const activeActions = rolePermissions[modKey] || [];
+                const allActionKeys = modDef.actions.map((a) => a.key);
+                const isAllSelected = selectedRole?.name === 'owner' || allActionKeys.every((k) => activeActions.includes(k));
+                const hasView = activeActions.includes('view') || selectedRole?.name === 'owner';
 
-                    return (
-                      <tr key={modKey} style={{ background: hasView ? '#ffffff' : '#fafafa' }}>
-                        <td style={{ verticalAlign: 'top', paddingTop: '12px' }}>
-                          <div style={{ fontWeight: 700, color: hasView ? 'var(--text-main)' : 'var(--text-muted)' }}>
-                            {modDef.label}
-                          </div>
-                          <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', fontFamily: 'monospace' }}>
-                            {modKey}
-                          </div>
-                        </td>
-                        <td>
-                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px 16px', padding: '4px 0' }}>
-                            {modDef.actions.map((act) => {
-                              const isChecked = selectedRole?.name === 'owner' || activeActions.includes(act.key);
-                              const isViewAction = act.key === 'view';
+                return (
+                  <div
+                    key={modKey}
+                    style={{
+                      border: `1px solid ${hasView ? '#cbd5e1' : '#e2e8f0'}`,
+                      borderRadius: '8px',
+                      padding: '0.65rem 0.85rem',
+                      background: hasView ? '#ffffff' : '#fafafa',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <span style={{ fontWeight: 700, fontSize: '0.88rem', color: hasView ? 'var(--text-main)' : 'var(--text-muted)' }}>
+                          {modDef.label}
+                        </span>
+                        <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                          ({selectedRole?.name === 'owner' ? allActionKeys.length : activeActions.length}/{allActionKeys.length})
+                        </span>
+                      </div>
+                      {!isReadOnly && (
+                        <button
+                          type="button"
+                          onClick={() => handleToggleModuleAll(modKey, allActionKeys)}
+                          style={{
+                            border: 'none',
+                            background: 'transparent',
+                            color: 'var(--color-primary)',
+                            fontSize: '0.75rem',
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                            padding: '2px 4px',
+                          }}
+                        >
+                          {isAllSelected ? 'Clear' : 'Select All'}
+                        </button>
+                      )}
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 8px' }}>
+                      {modDef.actions.map((act) => {
+                        const isChecked = selectedRole?.name === 'owner' || activeActions.includes(act.key);
+                        const isViewAction = act.key === 'view';
 
-                              return (
-                                <label
-                                  key={act.key}
-                                  style={{
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    gap: '6px',
-                                    fontSize: '0.825rem',
-                                    cursor: isReadOnly ? 'default' : 'pointer',
-                                    padding: '4px 8px',
-                                    borderRadius: '6px',
-                                    backgroundColor: isChecked ? '#eff6ff' : 'transparent',
-                                    border: `1px solid ${isChecked ? '#bfdbfe' : 'transparent'}`,
-                                    transition: 'all 0.15s ease',
-                                  }}
-                                >
-                                  <input
-                                    type="checkbox"
-                                    checked={isChecked}
-                                    disabled={isReadOnly}
-                                    onChange={() => handleToggleAction(modKey, act.key)}
-                                    style={{ cursor: isReadOnly ? 'default' : 'pointer' }}
-                                  />
-                                  <span style={{ fontWeight: isViewAction ? 600 : 400, color: isChecked ? '#1e40af' : 'var(--text-secondary)' }}>
-                                    {act.key}
-                                  </span>
-                                </label>
-                              );
-                            })}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+                        return (
+                          <label
+                            key={act.key}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '6px',
+                              fontSize: '0.8rem',
+                              cursor: isReadOnly ? 'default' : 'pointer',
+                              padding: '4px 10px',
+                              borderRadius: '999px',
+                              backgroundColor: isChecked ? '#eff6ff' : '#f8fafc',
+                              border: `1px solid ${isChecked ? '#93c5fd' : '#e2e8f0'}`,
+                              transition: 'all 0.12s ease',
+                            }}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              disabled={isReadOnly}
+                              onChange={() => handleToggleAction(modKey, act.key)}
+                              style={{ cursor: isReadOnly ? 'default' : 'pointer' }}
+                            />
+                            <span style={{ fontWeight: isViewAction ? 600 : 500, color: isChecked ? '#1e40af' : 'var(--text-secondary)' }}>
+                              {act.label}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>
