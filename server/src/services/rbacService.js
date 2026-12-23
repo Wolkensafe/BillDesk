@@ -11,6 +11,145 @@ const crypto = require('crypto');
 const db = require('../db');
 const { MODULE_REGISTRY, DEFAULT_ROLES, getDefaultPermissions } = require('../config/moduleRegistry');
 const { hashPassword, verifyPassword, needsRehash } = require('../utils/password');
+const { createClient } = require('@supabase/supabase-js');
+const { SUPABASE_URL, SUPABASE_SECRET_KEY, SUPABASE_PUBLISHABLE_KEY } = require('../config/supabaseConfig');
+
+const RBAC_SETTINGS_KEY = '__rbac_org_state';
+let supabaseAdmin = null;
+function getSupabaseAdmin() {
+  if (supabaseAdmin) return supabaseAdmin;
+  if (
+    SUPABASE_URL &&
+    SUPABASE_SECRET_KEY &&
+    !SUPABASE_URL.includes('your-project.supabase.co') &&
+    SUPABASE_SECRET_KEY !== SUPABASE_PUBLISHABLE_KEY
+  ) {
+    supabaseAdmin = createClient(SUPABASE_URL, SUPABASE_SECRET_KEY, {
+      auth: { persistSession: false },
+    });
+  }
+  return supabaseAdmin;
+}
+
+function applyRbacPayloadToSqlite(orgId, payload) {
+  if (!orgId || !payload) return;
+  const roles = Array.isArray(payload.roles) ? payload.roles : [];
+  const rolePerms = Array.isArray(payload.role_permissions) ? payload.role_permissions : [];
+  const members = Array.isArray(payload.org_members) ? payload.org_members : [];
+
+  const tx = db.transaction(() => {
+    const existingRoles = db.prepare('SELECT role_id FROM roles WHERE org_id = ?').all(orgId);
+    for (const r of existingRoles) {
+      db.prepare('DELETE FROM role_permissions WHERE role_id = ?').run(r.role_id);
+    }
+    db.prepare('DELETE FROM roles WHERE org_id = ?').run(orgId);
+    db.prepare('DELETE FROM org_members WHERE org_id = ?').run(orgId);
+
+    const insertRole = db.prepare(
+      `INSERT OR REPLACE INTO roles (role_id, org_id, name, description, is_system, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`
+    );
+    for (const r of roles) {
+      insertRole.run(r.role_id, r.org_id || orgId, r.name, r.description || '', r.is_system ? 1 : 0, r.created_at || new Date().toISOString());
+    }
+
+    const insertPerm = db.prepare(
+      `INSERT OR REPLACE INTO role_permissions (id, role_id, module_key, action_key)
+       VALUES (?, ?, ?, ?)`
+    );
+    for (const p of rolePerms) {
+      insertPerm.run(p.id, p.role_id, p.module_key, p.action_key);
+    }
+
+    const insertMember = db.prepare(
+      `INSERT OR REPLACE INTO org_members (member_id, org_id, role_id, employee_id, name, email, phone, password_hash, status, must_change_password, created_at, last_login_at, session_token)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    );
+    for (const m of members) {
+      insertMember.run(
+        m.member_id,
+        m.org_id || orgId,
+        m.role_id,
+        m.employee_id || '',
+        m.name,
+        m.email || '',
+        m.phone || '',
+        m.password_hash || '',
+        m.status || 'ACTIVE',
+        m.must_change_password ? 1 : 0,
+        m.created_at || new Date().toISOString(),
+        m.last_login_at || null,
+        m.session_token || ''
+      );
+    }
+  });
+  tx();
+}
+
+async function syncOrgRbacToSupabase(orgId) {
+  const sb = getSupabaseAdmin();
+  if (!sb || !orgId) return;
+  try {
+    const roles = db.prepare('SELECT * FROM roles WHERE org_id = ?').all(orgId);
+    const roleIds = roles.map((r) => r.role_id);
+    const role_permissions = roleIds.length > 0
+      ? db.prepare(`SELECT * FROM role_permissions WHERE role_id IN (${roleIds.map(() => '?').join(', ')})`).all(...roleIds)
+      : [];
+    const org_members = db.prepare('SELECT * FROM org_members WHERE org_id = ?').all(orgId);
+
+    const serialized = JSON.stringify({ roles, role_permissions, org_members });
+    await sb.from('settings').delete().eq('org_id', orgId).eq('key', RBAC_SETTINGS_KEY);
+    const { error } = await sb.from('settings').insert({
+      org_id: orgId,
+      key: RBAC_SETTINGS_KEY,
+      value: serialized,
+    });
+    if (error) {
+      console.warn('[syncOrgRbacToSupabase] Failed:', error.message);
+    }
+  } catch (err) {
+    console.warn('[syncOrgRbacToSupabase] Error:', err.message);
+  }
+}
+
+async function syncOrgRbacFromSupabase(orgId) {
+  const sb = getSupabaseAdmin();
+  if (!sb || !orgId) return;
+  try {
+    const { data, error } = await sb
+      .from('settings')
+      .select('value')
+      .eq('org_id', orgId)
+      .eq('key', RBAC_SETTINGS_KEY)
+      .limit(1);
+    if (error || !data || data.length === 0 || !data[0].value) return;
+    const payload = JSON.parse(data[0].value);
+    applyRbacPayloadToSqlite(orgId, payload);
+  } catch (err) {
+    console.warn('[syncOrgRbacFromSupabase] Error:', err.message);
+  }
+}
+
+async function syncAllRbacFromSupabase() {
+  const sb = getSupabaseAdmin();
+  if (!sb) return;
+  try {
+    const { data, error } = await sb
+      .from('settings')
+      .select('org_id, value')
+      .eq('key', RBAC_SETTINGS_KEY);
+    if (error || !data) return;
+    for (const row of data) {
+      if (!row.org_id || !row.value) continue;
+      try {
+        const payload = JSON.parse(row.value);
+        applyRbacPayloadToSqlite(row.org_id, payload);
+      } catch (_e) {}
+    }
+  } catch (err) {
+    console.warn('[syncAllRbacFromSupabase] Error:', err.message);
+  }
+}
 
 function initRbacSchema() {
   db.exec(`
@@ -332,14 +471,36 @@ function getMember(memberId) {
   return row ? sanitizeMember(row) : null;
 }
 
+function generateNextEmployeeId(orgId) {
+  const rows = db.prepare('SELECT employee_id FROM org_members WHERE org_id = ?').all(orgId);
+  let maxNum = 0;
+  const existingSet = new Set();
+  for (const r of rows) {
+    const eid = String(r.employee_id || '').trim();
+    if (!eid) continue;
+    existingSet.add(eid.toLowerCase());
+    const match = eid.match(/^EMP(\d+)$/i);
+    if (match) {
+      const num = parseInt(match[1], 10);
+      if (num > maxNum) maxNum = num;
+    }
+  }
+  let nextNum = Math.max(maxNum + 1, rows.length + 1);
+  let candidate = `EMP${String(nextNum).padStart(3, '0')}`;
+  while (existingSet.has(candidate.toLowerCase())) {
+    nextNum += 1;
+    candidate = `EMP${String(nextNum).padStart(3, '0')}`;
+  }
+  return candidate;
+}
+
 /**
  * Invite / add a new team member to an organization.
- * Admin creates a unique Employee ID for each team member.
+ * Auto-generates a unique Employee ID (e.g. EMP001) when not provided.
  */
 function addMember(orgId, { name, employeeId, email = '', phone = '', roleId, password }) {
   if (!name || typeof name !== 'string') throw new Error('Name is required.');
-  const cleanEmployeeId = String(employeeId || (email ? email.split('@')[0] : '')).trim();
-  if (!cleanEmployeeId) throw new Error('Employee ID is required.');
+  const cleanEmployeeId = String(employeeId || '').trim() || generateNextEmployeeId(orgId);
   if (!roleId) throw new Error('A role must be assigned.');
 
   // Check role belongs to this org
@@ -508,7 +669,7 @@ function loginMember(identifier, password) {
   const cleanInput = (identifier || '').trim().toLowerCase();
   const digitsOnly = cleanInput.replace(/\D/g, '');
 
-  const row = db.prepare(
+  const rows = db.prepare(
     `SELECT m.*, r.name as role_name, COALESCE(NULLIF(o.org_name, ''), (SELECT value FROM settings WHERE key = 'org_name'), 'WolkenSafe Technologies Pvt Ltd') as org_name, COALESCE(o.logo, '') as org_logo
      FROM org_members m
      JOIN roles r ON r.role_id = m.role_id
@@ -520,14 +681,12 @@ function loginMember(identifier, password) {
        OR LOWER(m.name) = ?
      )
      AND m.status = 'ACTIVE'`
-  ).get(cleanInput, cleanInput, cleanInput, digitsOnly, digitsOnly, digitsOnly, cleanInput);
+  ).all(cleanInput, cleanInput, cleanInput, digitsOnly, digitsOnly, digitsOnly, cleanInput);
 
-  if (!row) return null; // not a team member — fall through to org owner login
+  if (!rows || rows.length === 0) return null; // not a team member — fall through to org owner login
 
-  const isValid =
-    verifyPassword(password, row.password_hash) ||
-    (row.must_change_password && (password === 'member123' || password === 'admin123'));
-  if (!isValid) return null;
+  const row = rows.find((candidate) => verifyPassword(password, candidate.password_hash));
+  if (!row) return null;
 
   // Transparently upgrade legacy SHA-256 hash to per-user salted scrypt
   if (needsRehash(row.password_hash) && verifyPassword(password, row.password_hash)) {
@@ -595,7 +754,11 @@ module.exports = {
   listMembers,
   getMember,
   addMember,
+  generateNextEmployeeId,
   updateMember,
   removeMember,
   loginMember,
+  syncOrgRbacToSupabase,
+  syncOrgRbacFromSupabase,
+  syncAllRbacFromSupabase,
 };

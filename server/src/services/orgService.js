@@ -275,6 +275,7 @@ async function signupOrganization({
   const rbacService = require('./rbacService');
   try {
     rbacService.seedDefaultRoles(newOrg.orgId);
+    await rbacService.syncOrgRbacToSupabase(newOrg.orgId);
   } catch (err) {
     console.warn('[signupOrganization] Could not seed roles:', err.message);
   }
@@ -323,12 +324,14 @@ async function login({ userId, password }) {
   const cleanPhoneInput = cleanUserId.replace(/[^\d+]/g, '');
 
   const rbacService = require('./rbacService');
+  await rbacService.syncAllRbacFromSupabase();
 
   // 1. Check if login matches a team member
   const memberLogin = rbacService.loginMember(cleanUserId, password);
   if (memberLogin) {
     const sessionToken = crypto.randomBytes(32).toString('hex');
     db.prepare('UPDATE org_members SET session_token = ? WHERE member_id = ?').run(sessionToken, memberLogin.member.memberId);
+    await rbacService.syncOrgRbacToSupabase(memberLogin.orgId);
     const org = getAllOrgs().find((o) => o.orgId === memberLogin.orgId);
     const userOrgs = getUserOrganizations(memberLogin.member.employeeId || memberLogin.member.email);
     const resolvedOrgState = await getOrgStateFromSettings(memberLogin.orgId);
@@ -438,6 +441,9 @@ async function changePassword({ userId, currentPassword, newPassword, confirmPas
   const cleanPhoneInput = cleanUserId.replace(/[^\d+]/g, '');
   const digitsOnly = cleanUserId.replace(/\D/g, '');
 
+  const rbacService = require('./rbacService');
+  await rbacService.syncAllRbacFromSupabase();
+
   // 1. Check if user is a team member in org_members
   const member = db.prepare(`
     SELECT m.*, r.name as role_name
@@ -451,9 +457,7 @@ async function changePassword({ userId, currentPassword, newPassword, confirmPas
   `).get(cleanUserId, cleanUserId.toLowerCase(), cleanUserId.toLowerCase(), cleanUserId, digitsOnly, digitsOnly, digitsOnly, cleanUserId.toLowerCase());
 
   if (member) {
-    const isCurrentValid =
-      verifyPassword(currentPassword, member.password_hash) ||
-      (member.must_change_password && (currentPassword === 'member123' || currentPassword === 'admin123'));
+    const isCurrentValid = verifyPassword(currentPassword, member.password_hash);
 
     if (!isCurrentValid) {
       throw new Error('Current password is incorrect.');
@@ -468,6 +472,7 @@ async function changePassword({ userId, currentPassword, newPassword, confirmPas
       SET password_hash = ?, must_change_password = 0
       WHERE member_id = ?
     `).run(hashPassword(newPassword), member.member_id);
+    await rbacService.syncOrgRbacToSupabase(member.org_id);
 
     return {
       success: true,

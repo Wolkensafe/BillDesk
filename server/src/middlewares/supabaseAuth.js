@@ -85,13 +85,20 @@ module.exports = async function supabaseAuth(req, res, next) {
   if (token && !token.includes('.')) {
     try {
       // A. Check if token belongs to an active team member
-      const member = db.prepare(
+      const findMemberByToken = () => db.prepare(
         `SELECT m.*, r.name as role_name, COALESCE(NULLIF(o.org_name, ''), (SELECT value FROM settings WHERE key = 'org_name'), 'WolkenSafe Technologies Pvt Ltd') as org_name
          FROM org_members m
          JOIN roles r ON r.role_id = m.role_id
          LEFT JOIN organizations o ON o.org_id = m.org_id
          WHERE m.session_token = ? AND m.status = 'ACTIVE'`
       ).get(token);
+
+      let member = findMemberByToken();
+      if (!member) {
+        const rbacService = require('../services/rbacService');
+        await rbacService.syncAllRbacFromSupabase();
+        member = findMemberByToken();
+      }
 
       if (member) {
         user = {

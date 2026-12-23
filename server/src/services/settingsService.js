@@ -25,7 +25,7 @@ async function getSettings() {
   if (rows && rows.length > 0) {
     rows.forEach((r) => {
       const key = String(r.key || '').trim();
-      if (key) {
+      if (key && !key.startsWith('__')) {
         settingsObj[key] = r.value !== undefined && r.value !== null ? String(r.value) : '';
       }
     });

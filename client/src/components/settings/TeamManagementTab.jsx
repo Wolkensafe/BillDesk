@@ -10,7 +10,6 @@ import {
 } from 'lucide-react';
 import Modal from '../common/Modal';
 import { api } from '../../api';
-import { MODULE_REGISTRY } from '../../config/moduleRegistry';
 
 export default function TeamManagementTab({ onManageRoles }) {
   const [members, setMembers] = useState([]);
@@ -56,12 +55,34 @@ export default function TeamManagementTab({ onManageRoles }) {
     }
   }
 
+  function getNextEmployeeId(membersList) {
+    let maxNum = 0;
+    const existingSet = new Set();
+    for (const m of membersList || []) {
+      const eid = String(m.employeeId || '').trim();
+      if (!eid) continue;
+      existingSet.add(eid.toLowerCase());
+      const match = eid.match(/^EMP(\d+)$/i);
+      if (match) {
+        const num = parseInt(match[1], 10);
+        if (num > maxNum) maxNum = num;
+      }
+    }
+    let nextNum = Math.max(maxNum + 1, (membersList || []).length + 1);
+    let candidate = `EMP${String(nextNum).padStart(3, '0')}`;
+    while (existingSet.has(candidate.toLowerCase())) {
+      nextNum += 1;
+      candidate = `EMP${String(nextNum).padStart(3, '0')}`;
+    }
+    return candidate;
+  }
+
   function handleOpenAdd() {
     setModalMode('add');
     setEditingMemberId(null);
     setFormData({
       name: '',
-      employeeId: '',
+      employeeId: getNextEmployeeId(members),
       email: '',
       phone: '',
       roleId: roles.find((r) => r.name !== 'owner')?.roleId || '',
@@ -95,7 +116,7 @@ export default function TeamManagementTab({ onManageRoles }) {
 
     try {
       if (modalMode === 'add') {
-        await api.addTeamMember({
+        const res = await api.addTeamMember({
           name: formData.name,
           employeeId: formData.employeeId,
           email: formData.email,
@@ -103,7 +124,8 @@ export default function TeamManagementTab({ onManageRoles }) {
           roleId: formData.roleId,
           password: formData.password || 'member123',
         });
-        setSuccessMsg(`Team member "${formData.name}" (ID: ${formData.employeeId}) added successfully!`);
+        const assignedEmpId = res?.data?.employeeId || formData.employeeId;
+        setSuccessMsg(`Team member "${formData.name}" (Employee ID: ${assignedEmpId}) added successfully!`);
       } else {
         await api.updateTeamMember(editingMemberId, {
           name: formData.name,
@@ -149,22 +171,17 @@ export default function TeamManagementTab({ onManageRoles }) {
   return (
     <div>
       {/* Action Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', flexWrap: 'wrap', gap: '1rem' }}>
-        <div>
-          <h2 style={{ fontSize: '1.25rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <Users size={20} color="var(--color-primary)" /> Team Members
-          </h2>
-          <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', marginTop: '2px' }}>
-            Invite colleagues, assign role-based permissions, and manage access to your organization.
-          </p>
-        </div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', gap: '1rem' }}>
+        <h2 style={{ fontSize: '1.2rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '8px', margin: 0 }}>
+          <Users size={19} color="var(--color-primary)" /> Team Members
+        </h2>
 
         <button
           type="button"
-          className="btn btn-primary"
+          className="btn btn-primary btn-sm"
           onClick={handleOpenAdd}
         >
-          <UserPlus size={16} /> Add Team Member
+          <UserPlus size={15} /> Add Member
         </button>
       </div>
 
@@ -376,24 +393,20 @@ export default function TeamManagementTab({ onManageRoles }) {
             </div>
 
             <div className="form-group">
-              <label className="form-label">Employee ID * (Unique)</label>
+              <label className="form-label">Employee ID</label>
               <input
                 type="text"
                 className="form-input"
-                placeholder="e.g. EMP001"
-                required
+                placeholder="Auto (e.g. EMP001)"
                 value={formData.employeeId}
                 onChange={(e) => setFormData({ ...formData, employeeId: e.target.value })}
               />
-              <span style={{ fontSize: '0.725rem', color: 'var(--text-muted)', marginTop: '3px', display: 'block' }}>
-                Unique organization identifier used for team member login.
-              </span>
             </div>
           </div>
 
           <div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.45rem' }}>
-              <label className="form-label" style={{ marginBottom: 0 }}>Assign Role & Permissions *</label>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.4rem' }}>
+              <label className="form-label" style={{ marginBottom: 0 }}>Role *</label>
               {onManageRoles && (
                 <button
                   type="button"
@@ -405,93 +418,43 @@ export default function TeamManagementTab({ onManageRoles }) {
                     border: 'none',
                     background: 'transparent',
                     color: 'var(--color-primary)',
-                    fontSize: '0.78rem',
+                    fontSize: '0.76rem',
                     fontWeight: 600,
                     cursor: 'pointer',
                     padding: 0,
                   }}
                 >
-                  Customize Roles →
+                  Edit Roles →
                 </button>
               )}
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '8px' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
               {assignableRoles.map((r) => {
                 const isSelected = formData.roleId === r.roleId;
-                const enabledMods = Object.keys(r.permissions || {}).filter(
-                  (k) => Array.isArray(r.permissions[k]) && r.permissions[k].length > 0
-                ).length;
                 return (
                   <button
                     key={r.roleId}
                     type="button"
                     onClick={() => setFormData({ ...formData, roleId: r.roleId })}
                     style={{
-                      textAlign: 'left',
-                      padding: '0.6rem 0.75rem',
-                      borderRadius: '8px',
-                      border: `1.5px solid ${isSelected ? 'var(--color-primary)' : '#e2e8f0'}`,
-                      background: isSelected ? '#eff6ff' : '#ffffff',
+                      padding: '6px 12px',
+                      borderRadius: '999px',
+                      border: `1px solid ${isSelected ? 'var(--color-primary)' : '#e2e8f0'}`,
+                      background: isSelected ? '#eff6ff' : 'transparent',
+                      color: isSelected ? '#1e40af' : 'var(--text-main)',
+                      fontWeight: isSelected ? 700 : 500,
+                      fontSize: '0.82rem',
+                      textTransform: 'capitalize',
                       cursor: 'pointer',
-                      transition: 'all 0.12s ease',
+                      transition: 'all 0.1s ease',
                     }}
                   >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
-                      <span style={{ fontWeight: 700, fontSize: '0.85rem', textTransform: 'capitalize', color: isSelected ? '#1e40af' : 'var(--text-main)' }}>
-                        {r.name}
-                      </span>
-                      <span style={{ fontSize: '0.7rem', color: isSelected ? '#1d4ed8' : 'var(--text-muted)', fontWeight: 600 }}>
-                        {enabledMods} modules
-                      </span>
-                    </div>
-                    {r.description && (
-                      <div style={{ fontSize: '0.73rem', color: 'var(--text-secondary)', marginTop: '3px', lineHeight: 1.3 }}>
-                        {r.description}
-                      </div>
-                    )}
+                    {r.name}
                   </button>
                 );
               })}
             </div>
-
-            {/* Live Selected Role Permissions Preview */}
-            {(() => {
-              const selectedRoleObj = assignableRoles.find((r) => r.roleId === formData.roleId);
-              if (!selectedRoleObj) return null;
-              const perms = selectedRoleObj.permissions || {};
-              const entries = Object.entries(MODULE_REGISTRY).filter(
-                ([modKey]) => Array.isArray(perms[modKey]) && perms[modKey].length > 0
-              );
-              return (
-                <div style={{ marginTop: '0.6rem', padding: '0.6rem 0.75rem', background: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
-                  <div style={{ fontSize: '0.73rem', fontWeight: 700, color: '#475569', marginBottom: '4px', textTransform: 'uppercase', letterSpacing: '0.03em' }}>
-                    Granted Permissions ({selectedRoleObj.name})
-                  </div>
-                  {entries.length === 0 ? (
-                    <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>No module permissions enabled for this role.</div>
-                  ) : (
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                      {entries.map(([modKey, modDef]) => (
-                        <span
-                          key={modKey}
-                          style={{
-                            fontSize: '0.73rem',
-                            padding: '2px 8px',
-                            borderRadius: '999px',
-                            background: '#ffffff',
-                            border: '1px solid #cbd5e1',
-                            color: '#334155',
-                          }}
-                        >
-                          <strong>{modDef.label}:</strong> {perms[modKey].length}/{modDef.actions.length}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              );
-            })()}
           </div>
 
           {modalMode === 'edit' && (
@@ -534,20 +497,15 @@ export default function TeamManagementTab({ onManageRoles }) {
 
           <div className="form-group" style={{ marginBottom: 0 }}>
             <label className="form-label">
-              {modalMode === 'add' ? 'Initial Password' : 'Change Password (leave empty to keep current)'}
+              {modalMode === 'add' ? 'Password' : 'New Password'}
             </label>
             <input
               type="password"
               className="form-input"
-              placeholder={modalMode === 'add' ? 'Default: member123' : 'Enter new password'}
+              placeholder={modalMode === 'add' ? 'Default: member123' : 'Leave blank to keep current'}
               value={formData.password}
               onChange={(e) => setFormData({ ...formData, password: e.target.value })}
             />
-            {modalMode === 'add' && (
-              <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '4px', display: 'block' }}>
-                If left blank, defaults to <code>member123</code>. The member will be prompted to change it upon first login.
-              </span>
-            )}
           </div>
         </form>
       </Modal>

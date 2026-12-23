@@ -6,20 +6,26 @@ import {
   Edit2,
   CheckCircle2,
   AlertCircle,
-  Lock,
   Eye,
-  Info,
 } from 'lucide-react';
 import Modal from '../common/Modal';
 import { api } from '../../api';
 import { MODULE_REGISTRY } from '../../config/moduleRegistry';
 
-const SHORT_ROLE_DESCRIPTIONS = {
-  owner: 'Full organization access',
-  admin: 'All except org settings',
-  manager: 'Documents & inventory',
-  accountant: 'Documents & dashboard',
-  viewer: 'Read-only access',
+const SHORT_ACTION_LABELS = {
+  view: 'View',
+  view_financials: 'Financials',
+  create: 'Create',
+  edit: 'Edit',
+  delete: 'Delete',
+  mark_paid: 'Mark Paid',
+  cancel: 'Cancel',
+  export: 'Export',
+  convert_to_invoice: 'Convert',
+  view_movement_logs: 'Logs',
+  manage_organization: 'Organization',
+  manage_team: 'Team',
+  manage_roles: 'Roles',
 };
 
 export default function RolesPermissionsTab() {
@@ -207,22 +213,17 @@ export default function RolesPermissionsTab() {
   return (
     <div>
       {/* Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem', flexWrap: 'wrap', gap: '1rem' }}>
-        <div>
-          <h2 style={{ fontSize: '1.25rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <ShieldCheck size={20} color="var(--color-primary)" /> Roles & Permissions
-          </h2>
-          <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', marginTop: '2px' }}>
-            Manage role access across modules.
-          </p>
-        </div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', gap: '1rem' }}>
+        <h2 style={{ fontSize: '1.2rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '8px', margin: 0 }}>
+          <ShieldCheck size={19} color="var(--color-primary)" /> Roles & Permissions
+        </h2>
 
         <button
           type="button"
-          className="btn btn-primary"
+          className="btn btn-primary btn-sm"
           onClick={handleOpenCreate}
         >
-          <Plus size={16} /> New Role
+          <Plus size={15} /> New Role
         </button>
       </div>
 
@@ -244,23 +245,22 @@ export default function RolesPermissionsTab() {
         </div>
       )}
 
-      {/* Roles List Card */}
+      {/* Roles List */}
       <div className="table-container card" style={{ padding: 0 }}>
         <table>
           <thead>
             <tr>
-              <th style={{ whiteSpace: 'nowrap' }}>Role</th>
-              <th>Description</th>
-              <th style={{ whiteSpace: 'nowrap' }}>Type</th>
-              <th style={{ whiteSpace: 'nowrap' }}>Modules</th>
-              <th style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>Actions</th>
+              <th>Role</th>
+              <th>Type</th>
+              <th>Modules</th>
+              <th style={{ textAlign: 'right' }}>Actions</th>
             </tr>
           </thead>
           <tbody>
             {loading ? (
               <tr>
-                <td colSpan="5" style={{ textAlign: 'center', padding: '3rem', color: 'var(--text-muted)' }}>
-                  Loading roles...
+                <td colSpan="4" style={{ textAlign: 'center', padding: '2.5rem', color: 'var(--text-muted)' }}>
+                  Loading...
                 </td>
               </tr>
             ) : (
@@ -269,41 +269,18 @@ export default function RolesPermissionsTab() {
                   (k) => Array.isArray(r.permissions[k]) && r.permissions[k].length > 0
                 ).length;
 
-                const shortDesc =
-                  SHORT_ROLE_DESCRIPTIONS[String(r.name || '').toLowerCase()] || r.description || '—';
-
                 return (
                   <tr key={r.roleId}>
                     <td style={{ whiteSpace: 'nowrap' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        <span style={{ fontWeight: 700, textTransform: 'capitalize' }}>{r.name}</span>
-                        {r.name === 'owner' && (
-                          <span className="badge badge-paid" style={{ fontSize: '0.7rem', whiteSpace: 'nowrap' }}>
-                            Full Access
-                          </span>
-                        )}
-                      </div>
-                    </td>
-                    <td>
-                      <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', textAlign: 'justify' }}>
-                        {shortDesc}
-                      </div>
+                      <span style={{ fontWeight: 600, textTransform: 'capitalize' }}>{r.name}</span>
                     </td>
                     <td style={{ whiteSpace: 'nowrap' }}>
-                      {r.isSystem ? (
-                        <span className="badge badge-pending" style={{ fontSize: '0.7rem', whiteSpace: 'nowrap' }}>
-                          <Lock size={10} style={{ marginRight: '3px' }} /> Built-in
-                        </span>
-                      ) : (
-                        <span className="badge badge-info" style={{ fontSize: '0.7rem', whiteSpace: 'nowrap' }}>
-                          Custom
-                        </span>
-                      )}
-                    </td>
-                    <td style={{ whiteSpace: 'nowrap' }}>
-                      <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>
-                        {r.name === 'owner' ? `All ${totalModules}` : `${modCount} / ${totalModules}`}
+                      <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                        {r.isSystem ? 'Built-in' : 'Custom'}
                       </span>
+                    </td>
+                    <td style={{ whiteSpace: 'nowrap', fontSize: '0.85rem', fontWeight: 600 }}>
+                      {r.name === 'owner' ? `All ${totalModules}` : `${modCount} / ${totalModules}`}
                     </td>
                     <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
                       <div style={{ display: 'inline-flex', gap: '6px' }}>
@@ -311,11 +288,10 @@ export default function RolesPermissionsTab() {
                           type="button"
                           className="btn btn-secondary btn-sm"
                           onClick={() => handleOpenEdit(r, r.name === 'owner' ? 'view' : 'edit')}
-                          title={r.name === 'owner' ? 'View Permissions' : 'Configure Permissions'}
                         >
                           {r.name === 'owner' ? <Eye size={13} /> : <Edit2 size={13} />}
                           <span style={{ marginLeft: '4px' }}>
-                            {r.name === 'owner' ? 'View' : 'Configure'}
+                            {r.name === 'owner' ? 'View' : 'Edit'}
                           </span>
                         </button>
 
@@ -324,7 +300,7 @@ export default function RolesPermissionsTab() {
                             type="button"
                             className="btn btn-icon btn-secondary btn-sm"
                             onClick={() => handleDeleteRole(r)}
-                            title="Delete Custom Role"
+                            title="Delete Role"
                             style={{ color: 'var(--color-danger)' }}
                           >
                             <Trash2 size={13} />
@@ -347,42 +323,37 @@ export default function RolesPermissionsTab() {
         size="large"
         title={
           modalMode === 'create'
-            ? 'Create Custom Role'
+            ? 'New Role'
             : modalMode === 'edit'
-            ? `Configure Role: ${selectedRole?.name?.toUpperCase()}`
-            : `Role Permissions: ${selectedRole?.name?.toUpperCase()}`
+            ? `Edit Role — ${selectedRole?.name}`
+            : `Role — ${selectedRole?.name}`
         }
         footer={
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
-            <div style={{ fontSize: '0.785rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '5px' }}>
-              <Info size={14} /> Rule: any action other than "view" automatically grants "view" on that module.
-            </div>
-            <div style={{ display: 'flex', gap: '8px' }}>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', width: '100%' }}>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => setIsModalOpen(false)}
+              disabled={submitting}
+            >
+              {isReadOnly ? 'Close' : 'Cancel'}
+            </button>
+            {!isReadOnly && (
               <button
                 type="button"
-                className="btn btn-secondary"
-                onClick={() => setIsModalOpen(false)}
+                className="btn btn-primary"
+                onClick={handleSaveRole}
                 disabled={submitting}
               >
-                {isReadOnly ? 'Close' : 'Cancel'}
+                {submitting ? 'Saving...' : 'Save'}
               </button>
-              {!isReadOnly && (
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={handleSaveRole}
-                  disabled={submitting}
-                >
-                  {submitting ? 'Saving...' : 'Save Role Permissions'}
-                </button>
-              )}
-            </div>
+            )}
           </div>
         }
       >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
           {modalError && (
-            <div className="banner banner-warning" style={{ margin: 0, padding: '0.65rem 1rem' }}>
+            <div className="banner banner-warning" style={{ margin: 0, padding: '0.6rem 0.9rem' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <AlertCircle size={16} />
                 <span>{modalError}</span>
@@ -390,14 +361,14 @@ export default function RolesPermissionsTab() {
             </div>
           )}
 
-          {/* Role Details */}
+          {/* Role Name & Description */}
           <div className="form-grid-2">
             <div className="form-group" style={{ marginBottom: 0 }}>
               <label className="form-label">Role Name *</label>
               <input
                 type="text"
                 className="form-input"
-                placeholder="e.g. billing_specialist"
+                placeholder="e.g. billing_staff"
                 required
                 disabled={isReadOnly || selectedRole?.isSystem}
                 value={roleName}
@@ -406,11 +377,11 @@ export default function RolesPermissionsTab() {
             </div>
 
             <div className="form-group" style={{ marginBottom: 0 }}>
-              <label className="form-label">Role Description</label>
+              <label className="form-label">Description</label>
               <input
                 type="text"
                 className="form-input"
-                placeholder="Brief summary of responsibilities"
+                placeholder="Optional"
                 disabled={isReadOnly}
                 value={roleDescription}
                 onChange={(e) => setRoleDescription(e.target.value)}
@@ -418,53 +389,47 @@ export default function RolesPermissionsTab() {
             </div>
           </div>
 
-          {/* Optimized Permission Matrix */}
-          <div style={{ border: '1px solid var(--border-light)', borderRadius: 'var(--radius-md)', overflow: 'hidden' }}>
+          {/* Minimal Permission Matrix */}
+          <div>
             <div
               style={{
-                padding: '0.65rem 1rem',
-                background: '#f8fafc',
-                borderBottom: '1px solid var(--border-light)',
                 display: 'flex',
                 justifyContent: 'space-between',
                 alignItems: 'center',
-                flexWrap: 'wrap',
-                gap: '8px',
+                marginBottom: '0.5rem',
               }}
             >
-              <span style={{ fontWeight: 700, fontSize: '0.85rem' }}>
-                Module Permissions ({Object.keys(rolePermissions).filter((k) => (rolePermissions[k] || []).length > 0).length} / {totalModules} modules)
+              <span style={{ fontWeight: 700, fontSize: '0.82rem', color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                Permissions
               </span>
               {!isReadOnly && (
-                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', gap: '10px' }}>
                   <button
                     type="button"
-                    className="btn btn-secondary btn-sm"
                     onClick={() => applyPreset('full')}
-                    style={{ fontSize: '0.75rem', padding: '3px 8px' }}
+                    style={{ border: 'none', background: 'transparent', color: 'var(--color-primary)', fontSize: '0.78rem', fontWeight: 600, cursor: 'pointer', padding: 0 }}
                   >
-                    Full Access
+                    Full
                   </button>
                   <button
                     type="button"
-                    className="btn btn-secondary btn-sm"
                     onClick={() => applyPreset('readonly')}
-                    style={{ fontSize: '0.75rem', padding: '3px 8px' }}
+                    style={{ border: 'none', background: 'transparent', color: 'var(--color-primary)', fontSize: '0.78rem', fontWeight: 600, cursor: 'pointer', padding: 0 }}
                   >
-                    Read-Only All
+                    Read-only
                   </button>
                   <button
                     type="button"
-                    className="btn btn-secondary btn-sm"
                     onClick={() => applyPreset('clear')}
-                    style={{ fontSize: '0.75rem', padding: '3px 8px' }}
+                    style={{ border: 'none', background: 'transparent', color: 'var(--text-muted)', fontSize: '0.78rem', fontWeight: 600, cursor: 'pointer', padding: 0 }}
                   >
-                    Clear All
+                    Clear
                   </button>
                 </div>
               )}
             </div>
-            <div style={{ overflowY: 'auto', maxHeight: '420px', padding: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+
+            <div style={{ maxHeight: '380px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '2px' }}>
               {Object.entries(MODULE_REGISTRY).map(([modKey, modDef]) => {
                 const activeActions = rolePermissions[modKey] || [];
                 const allActionKeys = modDef.actions.map((a) => a.key);
@@ -475,21 +440,46 @@ export default function RolesPermissionsTab() {
                   <div
                     key={modKey}
                     style={{
-                      border: `1px solid ${hasView ? '#cbd5e1' : '#e2e8f0'}`,
-                      borderRadius: '8px',
-                      padding: '0.65rem 0.85rem',
-                      background: hasView ? '#ffffff' : '#fafafa',
+                      display: 'grid',
+                      gridTemplateColumns: '120px 1fr 48px',
+                      alignItems: 'center',
+                      gap: '10px',
+                      padding: '8px 4px',
+                      borderBottom: '1px solid #f1f5f9',
                     }}
                   >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        <span style={{ fontWeight: 700, fontSize: '0.88rem', color: hasView ? 'var(--text-main)' : 'var(--text-muted)' }}>
-                          {modDef.label}
-                        </span>
-                        <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
-                          ({selectedRole?.name === 'owner' ? allActionKeys.length : activeActions.length}/{allActionKeys.length})
-                        </span>
-                      </div>
+                    <div style={{ fontWeight: 600, fontSize: '0.85rem', color: hasView ? 'var(--text-main)' : 'var(--text-muted)' }}>
+                      {modDef.label}
+                    </div>
+
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                      {modDef.actions.map((act) => {
+                        const isChecked = selectedRole?.name === 'owner' || activeActions.includes(act.key);
+                        return (
+                          <button
+                            key={act.key}
+                            type="button"
+                            disabled={isReadOnly}
+                            onClick={() => handleToggleAction(modKey, act.key)}
+                            style={{
+                              padding: '4px 10px',
+                              fontSize: '0.78rem',
+                              fontWeight: isChecked ? 600 : 500,
+                              borderRadius: '999px',
+                              border: `1px solid ${isChecked ? 'var(--color-primary)' : '#e2e8f0'}`,
+                              background: isChecked ? '#eff6ff' : 'transparent',
+                              color: isChecked ? '#1e40af' : 'var(--text-secondary)',
+                              cursor: isReadOnly ? 'default' : 'pointer',
+                              transition: 'all 0.1s ease',
+                            }}
+                          >
+                            {SHORT_ACTION_LABELS[act.key] || act.key}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div style={{ textAlign: 'right' }}>
                       {!isReadOnly && (
                         <button
                           type="button"
@@ -497,51 +487,16 @@ export default function RolesPermissionsTab() {
                           style={{
                             border: 'none',
                             background: 'transparent',
-                            color: 'var(--color-primary)',
+                            color: isAllSelected ? 'var(--text-muted)' : 'var(--color-primary)',
                             fontSize: '0.75rem',
                             fontWeight: 600,
                             cursor: 'pointer',
-                            padding: '2px 4px',
+                            padding: 0,
                           }}
                         >
-                          {isAllSelected ? 'Clear' : 'Select All'}
+                          {isAllSelected ? 'None' : 'All'}
                         </button>
                       )}
-                    </div>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px 8px' }}>
-                      {modDef.actions.map((act) => {
-                        const isChecked = selectedRole?.name === 'owner' || activeActions.includes(act.key);
-                        const isViewAction = act.key === 'view';
-
-                        return (
-                          <label
-                            key={act.key}
-                            style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '6px',
-                              fontSize: '0.8rem',
-                              cursor: isReadOnly ? 'default' : 'pointer',
-                              padding: '4px 10px',
-                              borderRadius: '999px',
-                              backgroundColor: isChecked ? '#eff6ff' : '#f8fafc',
-                              border: `1px solid ${isChecked ? '#93c5fd' : '#e2e8f0'}`,
-                              transition: 'all 0.12s ease',
-                            }}
-                          >
-                            <input
-                              type="checkbox"
-                              checked={isChecked}
-                              disabled={isReadOnly}
-                              onChange={() => handleToggleAction(modKey, act.key)}
-                              style={{ cursor: isReadOnly ? 'default' : 'pointer' }}
-                            />
-                            <span style={{ fontWeight: isViewAction ? 600 : 500, color: isChecked ? '#1e40af' : 'var(--text-secondary)' }}>
-                              {act.label}
-                            </span>
-                          </label>
-                        );
-                      })}
                     </div>
                   </div>
                 );
