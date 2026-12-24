@@ -213,8 +213,8 @@ export default function DocumentViewPage({
   const sgstAmount = doc.sgst !== undefined ? doc.sgst : (isInterState ? 0 : (doc.tax_amount || 0) / 2);
   const igstAmount = doc.igst !== undefined ? doc.igst : (isInterState ? (doc.tax_amount || 0) : 0);
   const totalTax = isInterState ? igstAmount : (cgstAmount + sgstAmount);
-  const baseSubtotal = doc.taxable_amount !== undefined 
-    ? doc.taxable_amount 
+  const baseSubtotal = doc.taxable_amount !== undefined
+    ? doc.taxable_amount
     : Math.max(0, Math.round(((doc.total || subtotal) - totalTax) * 100) / 100);
 
   const amountInWords = numberToWordsINR(doc.total);
@@ -361,435 +361,459 @@ export default function DocumentViewPage({
 
           <div className="thermal-divider" />
 
-          <div className="thermal-totals">
-            <div className="thermal-total-row thermal-grand-total">
-              <span>Total</span>
-              <span>{formatCurrency(doc.total)}</span>
-            </div>
-          </div>
-        </div>
-      ) : (
-      /* Tally-Style GST Tax Invoice / Estimate Layout */
-      (() => {
-        const validItems = (doc.items || []).filter(
-          (i) => i && (i.product_id || String(i.product_name || '').trim()) && (parseFloat(i.qty) || 0) > 0
-        );
-        const totalQty = validItems.reduce((sum, i) => sum + (parseFloat(i.qty) || 0), 0);
-        const primaryUnit = validItems[0]?.unit || 'pcs';
-
-        // Group items by HSN/SAC + GST Rate for the HSN/SAC Tax Summary table
-        const hsnMap = new Map();
-        for (const item of validItems) {
-          const lineTotal =
-            item.line_total !== undefined && item.line_total !== null
-              ? Number(item.line_total)
-              : (item.qty * item.unit_price) || 0;
-          const gstRate = item.gst_rate !== undefined ? parseFloat(item.gst_rate) || 0 : (doc.tax_pct || 0);
-          const itemTax = Math.round(lineTotal * (gstRate / 100) * 100) / 100;
-          const itemBase = Math.round((lineTotal - itemTax) * 100) / 100;
-          const hsnKey = `${item.hsn_code || '—'}::${gstRate}`;
-          const prev = hsnMap.get(hsnKey) || {
-            hsn: item.hsn_code || '—',
-            gstRate,
-            taxable: 0,
-            cgst: 0,
-            sgst: 0,
-            igst: 0,
-            totalTax: 0,
-          };
-          const itemCgst = isInterState ? 0 : Math.round((itemTax / 2) * 100) / 100;
-          const itemSgst = isInterState ? 0 : Math.round((itemTax - itemCgst) * 100) / 100;
-          const itemIgst = isInterState ? itemTax : 0;
-          prev.taxable = Math.round((prev.taxable + itemBase) * 100) / 100;
-          prev.cgst = Math.round((prev.cgst + itemCgst) * 100) / 100;
-          prev.sgst = Math.round((prev.sgst + itemSgst) * 100) / 100;
-          prev.igst = Math.round((prev.igst + itemIgst) * 100) / 100;
-          prev.totalTax = Math.round((prev.totalTax + itemTax) * 100) / 100;
-          hsnMap.set(hsnKey, prev);
-        }
-        const hsnRows = Array.from(hsnMap.values());
-        const taxInWords = numberToWordsINR(totalTax);
-        const docTitle = doc.doc_type === 'ESTIMATE' ? 'Estimate' : 'Tax Invoice';
-
-        return (
-          <div className="printable-sheet-wrapper">
-            <div className="tally-invoice-sheet" id="printable-invoice">
-              {doc.status === 'CANCELLED' && (
-                <div className="invoice-cancelled-watermark" aria-hidden="true">
-                  CANCELLED
+          {(() => {
+            const itemDiscountSum = validItems.reduce((sum, i) => sum + (Number(i.discount_amount) || 0), 0);
+            const memoDiscount = Math.round(((Number(doc.discount_amount) || 0) > 0 ? Number(doc.discount_amount) : itemDiscountSum) * 100) / 100;
+            const grossTotal = Math.round(
+              validItems.reduce((sum, i) => {
+                const qty = Number(i.qty) || 0;
+                const rate = i.unit_price !== undefined && i.unit_price !== null ? Number(i.unit_price) : 0;
+                if (rate > 0) return sum + qty * rate;
+                return sum + (Number(i.line_total) || 0) + (Number(i.discount_amount) || 0);
+              }, 0) * 100
+            ) / 100;
+            const totalBeforeDiscount = grossTotal > 0 ? grossTotal : Math.round(((Number(doc.total) || 0) + memoDiscount) * 100) / 100;
+            return (
+              <div className="thermal-totals">
+                <div className="thermal-total-row">
+                  <span>Total Price</span>
+                  <span>{formatCurrency(totalBeforeDiscount)}</span>
                 </div>
-              )}
-
-              {/* Top Title Bar */}
-              <div className="tally-title-row">
-                <div className="tally-title-spacer" />
-                <h1 className="tally-main-title">
-                  {docTitle}
-                  {doc.status === 'CANCELLED' && (
-                    <span style={{ color: '#dc2626', fontSize: '0.8rem', marginLeft: '8px' }}>
-                      (CANCELLED)
-                    </span>
-                  )}
-                </h1>
-                <div className="tally-copy-label">
-                  {doc.doc_type === 'INVOICE' ? '(ORIGINAL FOR RECIPIENT)' : ''}
+                <div className="thermal-total-row">
+                  <span>Total Saving</span>
+                  <span>{memoDiscount > 0 ? `-${formatCurrency(memoDiscount)}` : formatCurrency(0)}</span>
+                </div>
+                <div className="thermal-divider" />
+                <div className="thermal-total-row thermal-grand-total">
+                  <span>Total</span>
+                  <span>{formatCurrency(doc.total)}</span>
                 </div>
               </div>
+            );
+          })()}
+        </div>
+      ) : (
+        /* Tally-Style GST Tax Invoice / Estimate Layout */
+        (() => {
+          const validItems = (doc.items || []).filter(
+            (i) => i && (i.product_id || String(i.product_name || '').trim()) && (parseFloat(i.qty) || 0) > 0
+          );
+          const totalQty = validItems.reduce((sum, i) => sum + (parseFloat(i.qty) || 0), 0);
+          const primaryUnit = validItems[0]?.unit || 'pcs';
 
-              {/* Outer Bordered Box */}
-              <div className="tally-outer-box">
-                {/* 1. Parties & Invoice Meta 2-Col Grid */}
-                <div className="tally-header-grid">
-                  {/* Left: Seller + Buyer */}
-                  <div className="tally-parties-col">
-                    <div className="tally-seller-block">
-                      <div className="tally-party-name">{orgName}</div>
-                      {orgAddress && <div className="tally-line">{orgAddress}</div>}
-                      {orgGstin && <div className="tally-line">GSTIN/UIN : {orgGstin}</div>}
-                      <div className="tally-line">State Name : {orgState}</div>
-                      {orgPhone && <div className="tally-line">Contact : {orgPhone}</div>}
-                      {orgEmail && <div className="tally-line">E-Mail : {orgEmail}</div>}
-                    </div>
+          // Group items by HSN/SAC + GST Rate for the HSN/SAC Tax Summary table
+          const hsnMap = new Map();
+          for (const item of validItems) {
+            const lineTotal =
+              item.line_total !== undefined && item.line_total !== null
+                ? Number(item.line_total)
+                : (item.qty * item.unit_price) || 0;
+            const gstRate = item.gst_rate !== undefined ? parseFloat(item.gst_rate) || 0 : (doc.tax_pct || 0);
+            const itemTax = Math.round(lineTotal * (gstRate / 100) * 100) / 100;
+            const itemBase = Math.round((lineTotal - itemTax) * 100) / 100;
+            const hsnKey = `${item.hsn_code || '—'}::${gstRate}`;
+            const prev = hsnMap.get(hsnKey) || {
+              hsn: item.hsn_code || '—',
+              gstRate,
+              taxable: 0,
+              cgst: 0,
+              sgst: 0,
+              igst: 0,
+              totalTax: 0,
+            };
+            const itemCgst = isInterState ? 0 : Math.round((itemTax / 2) * 100) / 100;
+            const itemSgst = isInterState ? 0 : Math.round((itemTax - itemCgst) * 100) / 100;
+            const itemIgst = isInterState ? itemTax : 0;
+            prev.taxable = Math.round((prev.taxable + itemBase) * 100) / 100;
+            prev.cgst = Math.round((prev.cgst + itemCgst) * 100) / 100;
+            prev.sgst = Math.round((prev.sgst + itemSgst) * 100) / 100;
+            prev.igst = Math.round((prev.igst + itemIgst) * 100) / 100;
+            prev.totalTax = Math.round((prev.totalTax + itemTax) * 100) / 100;
+            hsnMap.set(hsnKey, prev);
+          }
+          const hsnRows = Array.from(hsnMap.values());
+          const taxInWords = numberToWordsINR(totalTax);
+          const docTitle = doc.doc_type === 'ESTIMATE' ? 'Estimate' : 'Tax Invoice';
 
-                    <div className="tally-buyer-block">
-                      <div className="tally-muted-label">Buyer (Bill to)</div>
-                      <div className="tally-party-name">{customerName}</div>
-                      {billingAddress && <div className="tally-line">{billingAddress}</div>}
-                      {shippingAddress && shippingAddress !== billingAddress && (
-                        <div className="tally-line" style={{ marginTop: '3px' }}>
-                          Ship to : {shippingAddress}
-                        </div>
-                      )}
-                      <div className="tally-line">
-                        GSTIN/UIN &nbsp;&nbsp;: {customerGstin || 'Unregistered'}
-                      </div>
-                      <div className="tally-line">State Name : {placeOfSupply}</div>
-                    </div>
+          return (
+            <div className="printable-sheet-wrapper">
+              <div className="tally-invoice-sheet" id="printable-invoice">
+                {doc.status === 'CANCELLED' && (
+                  <div className="invoice-cancelled-watermark" aria-hidden="true">
+                    CANCELLED
                   </div>
+                )}
 
-                  {/* Right: Invoice Metadata Grid */}
-                  <div className="tally-meta-col">
-                    <div className="tally-meta-grid">
-                      <div className="tally-meta-cell">
-                        <div className="tally-muted-label">
-                          {doc.doc_type === 'ESTIMATE' ? 'Estimate No.' : 'Invoice No.'}
-                        </div>
-                        <div className="tally-meta-val">{doc.doc_no || 'N/A'}</div>
-                      </div>
-                      <div className="tally-meta-cell">
-                        <div className="tally-muted-label">Dated</div>
-                        <div className="tally-meta-val">{doc.doc_date || 'N/A'}</div>
-                      </div>
-
-                      <div className="tally-meta-cell tally-meta-span-2" style={{ borderBottom: 'none', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
-                        <div className="tally-muted-label" style={{ fontWeight: 700, color: '#0f172a', marginBottom: '4px' }}>
-                          Company&apos;s Bank Details
-                        </div>
-                        <div className="tally-line">
-                          A/c Holder&apos;s Name : <strong>{settings?.bank_account_holder?.trim() || orgName}</strong>
-                        </div>
-                        <div className="tally-line">
-                          Bank Name : <strong>{settings?.bank_name?.trim() || '—'}</strong>
-                        </div>
-                        <div className="tally-line">
-                          A/c No. : <strong>{settings?.bank_account_no?.trim() || '—'}</strong>
-                        </div>
-                        <div className="tally-line">
-                          Branch &amp; IFS Code :{' '}
-                          <strong>
-                            {[settings?.bank_branch?.trim(), settings?.bank_ifsc?.trim()].filter(Boolean).join(' & ') || '—'}
-                          </strong>
-                        </div>
-                      </div>
-                    </div>
+                {/* Top Title Bar */}
+                <div className="tally-title-row">
+                  <div className="tally-title-spacer" />
+                  <h1 className="tally-main-title">
+                    {docTitle}
+                    {doc.status === 'CANCELLED' && (
+                      <span style={{ color: '#dc2626', fontSize: '0.8rem', marginLeft: '8px' }}>
+                        (CANCELLED)
+                      </span>
+                    )}
+                  </h1>
+                  <div className="tally-copy-label">
+                    {doc.doc_type === 'INVOICE' ? '(ORIGINAL FOR RECIPIENT)' : ''}
                   </div>
                 </div>
 
-                {/* 2. Line Items Table */}
-                <table className="tally-items-table">
-                  <thead>
-                    <tr>
-                      <th style={{ width: '5%', textAlign: 'center' }}>Sl<br />No.</th>
-                      <th style={{ width: '37%', textAlign: 'left' }}>Description of Goods</th>
-                      <th style={{ width: '10%', textAlign: 'center' }}>HSN/SAC</th>
-                      <th style={{ width: '10%', textAlign: 'center' }}>Quantity</th>
-                      <th style={{ width: '12%', textAlign: 'right' }}>Rate<br /><span style={{ fontWeight: 400, fontSize: '0.68rem' }}>(Incl. of Tax)</span></th>
-                      <th style={{ width: '10%', textAlign: 'right' }}>Rate</th>
-                      <th style={{ width: '5%', textAlign: 'center' }}>per</th>
-                      <th style={{ width: '11%', textAlign: 'right' }}>Amount</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {validItems.length > 0 ? (
-                      validItems.map((item, idx) => {
-                        const qty = parseFloat(item.qty) || 1;
-                        const lineTotal =
-                          item.line_total !== undefined && item.line_total !== null
-                            ? Number(item.line_total)
-                            : (qty * item.unit_price) || 0;
-                        const itemGst = item.gst_rate !== undefined ? parseFloat(item.gst_rate) || 0 : (doc.tax_pct || 0);
-                        const itemTax = Math.round(lineTotal * (itemGst / 100) * 100) / 100;
-                        const itemBase = Math.round((lineTotal - itemTax) * 100) / 100;
-                        const rateExclTax = qty > 0 ? itemBase / qty : 0;
-                        const rateInclTax = qty > 0 ? lineTotal / qty : 0;
+                {/* Outer Bordered Box */}
+                <div className="tally-outer-box">
+                  {/* 1. Parties & Invoice Meta 2-Col Grid */}
+                  <div className="tally-header-grid">
+                    {/* Left: Seller + Buyer */}
+                    <div className="tally-parties-col">
+                      <div className="tally-seller-block">
+                        <div className="tally-party-name">{orgName}</div>
+                        {orgAddress && <div className="tally-line">{orgAddress}</div>}
+                        {orgGstin && <div className="tally-line">GSTIN/UIN : {orgGstin}</div>}
+                        <div className="tally-line">State Name : {orgState}</div>
+                        {orgPhone && <div className="tally-line">Contact : {orgPhone}</div>}
+                        {orgEmail && <div className="tally-line">E-Mail : {orgEmail}</div>}
+                      </div>
 
-                        return (
-                          <tr key={item.id || idx} className="tally-item-row">
-                            <td style={{ textAlign: 'center' }}>{idx + 1}</td>
-                            <td>
-                              <div className="tally-item-title">{item.product_name}</div>
-                              {item.description &&
-                                item.description.trim().toLowerCase() !== String(item.product_name || '').trim().toLowerCase() && (
-                                  <div className="tally-item-sub">{item.description}</div>
-                                )}
-                              {item.discount_pct > 0 && (
-                                <div className="tally-item-sub">
-                                  Discount: {item.discount_pct}% (-{formatCurrency(item.discount_amount || 0)})
-                                </div>
-                              )}
-                            </td>
-                            <td style={{ textAlign: 'center' }}>{item.hsn_code || '—'}</td>
-                            <td style={{ textAlign: 'center', fontWeight: 700, whiteSpace: 'nowrap' }}>
-                              {qty} {item.unit || 'pcs'}
-                            </td>
-                            <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
-                              {rateInclTax.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                            </td>
-                            <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
-                              {rateExclTax.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                            </td>
-                            <td style={{ textAlign: 'center' }}>{item.unit || 'pcs'}</td>
-                            <td style={{ textAlign: 'right', fontWeight: 700, whiteSpace: 'nowrap' }}>
-                              {itemBase.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                            </td>
-                          </tr>
-                        );
-                      })
-                    ) : (
+                      <div className="tally-buyer-block">
+                        <div className="tally-muted-label">Buyer (Bill to)</div>
+                        <div className="tally-party-name">{customerName}</div>
+                        {billingAddress && <div className="tally-line">{billingAddress}</div>}
+                        {shippingAddress && shippingAddress !== billingAddress && (
+                          <div className="tally-line" style={{ marginTop: '3px' }}>
+                            Ship to : {shippingAddress}
+                          </div>
+                        )}
+                        <div className="tally-line">
+                          GSTIN/UIN &nbsp;&nbsp;: {customerGstin || 'Unregistered'}
+                        </div>
+                        <div className="tally-line">State Name : {placeOfSupply}</div>
+                      </div>
+                    </div>
+
+                    {/* Right: Invoice Metadata Grid */}
+                    <div className="tally-meta-col">
+                      <div className="tally-meta-grid">
+                        <div className="tally-meta-cell">
+                          <div className="tally-muted-label">
+                            {doc.doc_type === 'ESTIMATE' ? 'Estimate No.' : 'Invoice No.'}
+                          </div>
+                          <div className="tally-meta-val">{doc.doc_no || 'N/A'}</div>
+                        </div>
+                        <div className="tally-meta-cell">
+                          <div className="tally-muted-label">Dated</div>
+                          <div className="tally-meta-val">{doc.doc_date || 'N/A'}</div>
+                        </div>
+
+                        <div className="tally-meta-cell tally-meta-span-2" style={{ borderBottom: 'none', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
+                          <div className="tally-muted-label" style={{ fontWeight: 700, color: '#0f172a', marginBottom: '4px' }}>
+                            Company&apos;s Bank Details
+                          </div>
+                          <div className="tally-line">
+                            A/c Holder&apos;s Name : <strong>{settings?.bank_account_holder?.trim() || orgName}</strong>
+                          </div>
+                          <div className="tally-line">
+                            Bank Name : <strong>{settings?.bank_name?.trim() || '—'}</strong>
+                          </div>
+                          <div className="tally-line">
+                            A/c No. : <strong>{settings?.bank_account_no?.trim() || '—'}</strong>
+                          </div>
+                          <div className="tally-line">
+                            Branch &amp; IFS Code :{' '}
+                            <strong>
+                              {[settings?.bank_branch?.trim(), settings?.bank_ifsc?.trim()].filter(Boolean).join(' & ') || '—'}
+                            </strong>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 2. Line Items Table */}
+                  <table className="tally-items-table">
+                    <thead>
                       <tr>
-                        <td colSpan={8} style={{ textAlign: 'center', padding: '1.5rem', color: '#64748b' }}>
-                          No items recorded.
-                        </td>
+                        <th style={{ width: '5%', textAlign: 'center' }}>Sl<br />No.</th>
+                        <th style={{ width: '37%', textAlign: 'left' }}>Description of Goods</th>
+                        <th style={{ width: '10%', textAlign: 'center' }}>HSN/SAC</th>
+                        <th style={{ width: '10%', textAlign: 'center' }}>Quantity</th>
+                        <th style={{ width: '12%', textAlign: 'right' }}>Rate<br /><span style={{ fontWeight: 400, fontSize: '0.68rem' }}>(Incl. of Tax)</span></th>
+                        <th style={{ width: '10%', textAlign: 'right' }}>Rate</th>
+                        <th style={{ width: '5%', textAlign: 'center' }}>per</th>
+                        <th style={{ width: '11%', textAlign: 'right' }}>Amount</th>
                       </tr>
-                    )}
+                    </thead>
+                    <tbody>
+                      {validItems.length > 0 ? (
+                        validItems.map((item, idx) => {
+                          const qty = parseFloat(item.qty) || 1;
+                          const lineTotal =
+                            item.line_total !== undefined && item.line_total !== null
+                              ? Number(item.line_total)
+                              : (qty * item.unit_price) || 0;
+                          const itemGst = item.gst_rate !== undefined ? parseFloat(item.gst_rate) || 0 : (doc.tax_pct || 0);
+                          const itemTax = Math.round(lineTotal * (itemGst / 100) * 100) / 100;
+                          const itemBase = Math.round((lineTotal - itemTax) * 100) / 100;
+                          const rateExclTax = qty > 0 ? itemBase / qty : 0;
+                          const rateInclTax = qty > 0 ? lineTotal / qty : 0;
 
-                    {/* Tax Summary Rows Inside Table Body (Tally style) */}
-                    {isInterState ? (
-                      <tr className="tally-tax-line-row">
-                        <td />
-                        <td style={{ textAlign: 'right', fontWeight: 700, fontStyle: 'italic' }}>IGST</td>
-                        <td />
-                        <td />
-                        <td />
-                        <td />
-                        <td />
-                        <td style={{ textAlign: 'right', fontWeight: 700 }}>
-                          {igstAmount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                        </td>
-                      </tr>
-                    ) : (
-                      <>
+                          return (
+                            <tr key={item.id || idx} className="tally-item-row">
+                              <td style={{ textAlign: 'center' }}>{idx + 1}</td>
+                              <td>
+                                <div className="tally-item-title">{item.product_name}</div>
+                                {item.description &&
+                                  item.description.trim().toLowerCase() !== String(item.product_name || '').trim().toLowerCase() && (
+                                    <div className="tally-item-sub">{item.description}</div>
+                                  )}
+                                {item.discount_pct > 0 && (
+                                  <div className="tally-item-sub">
+                                    Discount: {item.discount_pct}% (-{formatCurrency(item.discount_amount || 0)})
+                                  </div>
+                                )}
+                              </td>
+                              <td style={{ textAlign: 'center' }}>{item.hsn_code || '—'}</td>
+                              <td style={{ textAlign: 'center', fontWeight: 700, whiteSpace: 'nowrap' }}>
+                                {qty} {item.unit || 'pcs'}
+                              </td>
+                              <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                                {rateInclTax.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                              </td>
+                              <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
+                                {rateExclTax.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                              </td>
+                              <td style={{ textAlign: 'center' }}>{item.unit || 'pcs'}</td>
+                              <td style={{ textAlign: 'right', fontWeight: 700, whiteSpace: 'nowrap' }}>
+                                {itemBase.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                              </td>
+                            </tr>
+                          );
+                        })
+                      ) : (
+                        <tr>
+                          <td colSpan={8} style={{ textAlign: 'center', padding: '1.5rem', color: '#64748b' }}>
+                            No items recorded.
+                          </td>
+                        </tr>
+                      )}
+
+                      {/* Tax Summary Rows Inside Table Body (Tally style) */}
+                      {isInterState ? (
                         <tr className="tally-tax-line-row">
                           <td />
-                          <td style={{ textAlign: 'right', fontWeight: 700, fontStyle: 'italic' }}>CGST</td>
+                          <td style={{ textAlign: 'right', fontWeight: 700, fontStyle: 'italic' }}>IGST</td>
                           <td />
                           <td />
                           <td />
                           <td />
-                          <td />
-                          <td style={{ textAlign: 'right', fontWeight: 700 }}>
-                            {cgstAmount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                          </td>
-                        </tr>
-                        <tr className="tally-tax-line-row">
-                          <td />
-                          <td style={{ textAlign: 'right', fontWeight: 700, fontStyle: 'italic' }}>SGST</td>
-                          <td />
-                          <td />
-                          <td />
-                          <td />
-                          <td />
-                          <td style={{ textAlign: 'right', fontWeight: 700 }}>
-                            {sgstAmount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                          </td>
-                        </tr>
-                      </>
-                    )}
-
-                    {discountAmount > 0 && (
-                      <tr className="tally-tax-line-row">
-                        <td />
-                        <td style={{ textAlign: 'right', fontStyle: 'italic', color: '#475569' }}>
-                          Total Discount Applied
-                        </td>
-                        <td />
-                        <td />
-                        <td />
-                        <td />
-                        <td />
-                        <td style={{ textAlign: 'right', color: '#15803d' }}>
-                          (-){discountAmount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                        </td>
-                      </tr>
-                    )}
-
-                    {/* Total Row */}
-                    <tr className="tally-total-row">
-                      <td />
-                      <td style={{ textAlign: 'right' }}>Total</td>
-                      <td />
-                      <td style={{ textAlign: 'center', fontWeight: 700 }}>
-                        {totalQty} {primaryUnit}
-                      </td>
-                      <td />
-                      <td />
-                      <td />
-                      <td style={{ textAlign: 'right', fontWeight: 800, whiteSpace: 'nowrap' }}>
-                        {formatCurrency(doc.total)}
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-
-                {/* 3. Amount Chargeable (in words) */}
-                <div className="tally-words-band">
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', color: '#475569' }}>
-                    <span>Amount Chargeable (in words)</span>
-                    <span style={{ fontStyle: 'italic' }}>E. &amp; O.E</span>
-                  </div>
-                  <div style={{ fontWeight: 700, fontSize: '0.86rem', marginTop: '2px' }}>
-                    INR {amountInWords}
-                  </div>
-                </div>
-
-                {/* 4. HSN/SAC Tax Summary Table */}
-                <table className="tally-hsn-table">
-                  <thead>
-                    <tr>
-                      <th rowSpan={2} style={{ textAlign: 'left', width: isInterState ? '28%' : '22%' }}>HSN/SAC</th>
-                      <th rowSpan={2} style={{ textAlign: 'right', width: '16%' }}>Taxable<br />Value</th>
-                      {isInterState ? (
-                        <th colSpan={2} style={{ textAlign: 'center' }}>Integrated Tax</th>
-                      ) : (
-                        <>
-                          <th colSpan={2} style={{ textAlign: 'center' }}>Central Tax</th>
-                          <th colSpan={2} style={{ textAlign: 'center' }}>State Tax</th>
-                        </>
-                      )}
-                      <th rowSpan={2} style={{ textAlign: 'right', width: '16%' }}>Total<br />Tax Amount</th>
-                    </tr>
-                    <tr>
-                      {isInterState ? (
-                        <>
-                          <th style={{ textAlign: 'right' }}>Rate</th>
-                          <th style={{ textAlign: 'right' }}>Amount</th>
-                        </>
-                      ) : (
-                        <>
-                          <th style={{ textAlign: 'right' }}>Rate</th>
-                          <th style={{ textAlign: 'right' }}>Amount</th>
-                          <th style={{ textAlign: 'right' }}>Rate</th>
-                          <th style={{ textAlign: 'right' }}>Amount</th>
-                        </>
-                      )}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {hsnRows.map((row, idx) => {
-                      const halfRate = (row.gstRate / 2).toFixed(row.gstRate % 2 === 0 ? 0 : 1);
-                      return (
-                        <tr key={idx}>
-                          <td>{row.hsn}</td>
-                          <td style={{ textAlign: 'right' }}>
-                            {row.taxable.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                          </td>
-                          {isInterState ? (
-                            <>
-                              <td style={{ textAlign: 'right' }}>{row.gstRate}%</td>
-                              <td style={{ textAlign: 'right' }}>
-                                {row.igst.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                              </td>
-                            </>
-                          ) : (
-                            <>
-                              <td style={{ textAlign: 'right' }}>{halfRate}%</td>
-                              <td style={{ textAlign: 'right' }}>
-                                {row.cgst.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                              </td>
-                              <td style={{ textAlign: 'right' }}>{halfRate}%</td>
-                              <td style={{ textAlign: 'right' }}>
-                                {row.sgst.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                              </td>
-                            </>
-                          )}
-                          <td style={{ textAlign: 'right' }}>
-                            {row.totalTax.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                    <tr className="tally-hsn-total">
-                      <td style={{ textAlign: 'right', fontWeight: 700 }}>Total</td>
-                      <td style={{ textAlign: 'right', fontWeight: 700 }}>
-                        {baseSubtotal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                      </td>
-                      {isInterState ? (
-                        <>
                           <td />
                           <td style={{ textAlign: 'right', fontWeight: 700 }}>
                             {igstAmount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                           </td>
-                        </>
+                        </tr>
                       ) : (
                         <>
-                          <td />
-                          <td style={{ textAlign: 'right', fontWeight: 700 }}>
-                            {cgstAmount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                          </td>
-                          <td />
-                          <td style={{ textAlign: 'right', fontWeight: 700 }}>
-                            {sgstAmount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                          </td>
+                          <tr className="tally-tax-line-row">
+                            <td />
+                            <td style={{ textAlign: 'right', fontWeight: 700, fontStyle: 'italic' }}>CGST</td>
+                            <td />
+                            <td />
+                            <td />
+                            <td />
+                            <td />
+                            <td style={{ textAlign: 'right', fontWeight: 700 }}>
+                              {cgstAmount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </td>
+                          </tr>
+                          <tr className="tally-tax-line-row">
+                            <td />
+                            <td style={{ textAlign: 'right', fontWeight: 700, fontStyle: 'italic' }}>SGST</td>
+                            <td />
+                            <td />
+                            <td />
+                            <td />
+                            <td />
+                            <td style={{ textAlign: 'right', fontWeight: 700 }}>
+                              {sgstAmount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </td>
+                          </tr>
                         </>
                       )}
-                      <td style={{ textAlign: 'right', fontWeight: 700 }}>
-                        {totalTax.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
 
-                {/* 5. Tax Amount (in words) */}
-                <div className="tally-tax-words-band">
-                  <span>Tax Amount (in words) : </span>
-                  <strong>INR {taxInWords}</strong>
+                      {discountAmount > 0 && (
+                        <tr className="tally-tax-line-row">
+                          <td />
+                          <td style={{ textAlign: 'right', fontStyle: 'italic', color: '#475569' }}>
+                            Total Discount Applied
+                          </td>
+                          <td />
+                          <td />
+                          <td />
+                          <td />
+                          <td />
+                          <td style={{ textAlign: 'right', color: '#15803d' }}>
+                            (-){discountAmount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          </td>
+                        </tr>
+                      )}
+
+                      {/* Total Row */}
+                      <tr className="tally-total-row">
+                        <td />
+                        <td style={{ textAlign: 'right' }}>Total</td>
+                        <td />
+                        <td style={{ textAlign: 'center', fontWeight: 700 }}>
+                          {totalQty} {primaryUnit}
+                        </td>
+                        <td />
+                        <td />
+                        <td />
+                        <td style={{ textAlign: 'right', fontWeight: 800, whiteSpace: 'nowrap' }}>
+                          {formatCurrency(doc.total)}
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+
+                  {/* 3. Amount Chargeable (in words) */}
+                  <div className="tally-words-band">
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', color: '#475569' }}>
+                      <span>Amount Chargeable (in words)</span>
+                      <span style={{ fontStyle: 'italic' }}>E. &amp; O.E</span>
+                    </div>
+                    <div style={{ fontWeight: 700, fontSize: '0.86rem', marginTop: '2px' }}>
+                      INR {amountInWords}
+                    </div>
+                  </div>
+
+                  {/* 4. HSN/SAC Tax Summary Table */}
+                  <table className="tally-hsn-table">
+                    <thead>
+                      <tr>
+                        <th rowSpan={2} style={{ textAlign: 'left', width: isInterState ? '28%' : '22%' }}>HSN/SAC</th>
+                        <th rowSpan={2} style={{ textAlign: 'right', width: '16%' }}>Taxable<br />Value</th>
+                        {isInterState ? (
+                          <th colSpan={2} style={{ textAlign: 'center' }}>Integrated Tax</th>
+                        ) : (
+                          <>
+                            <th colSpan={2} style={{ textAlign: 'center' }}>Central Tax</th>
+                            <th colSpan={2} style={{ textAlign: 'center' }}>State Tax</th>
+                          </>
+                        )}
+                        <th rowSpan={2} style={{ textAlign: 'right', width: '16%' }}>Total<br />Tax Amount</th>
+                      </tr>
+                      <tr>
+                        {isInterState ? (
+                          <>
+                            <th style={{ textAlign: 'right' }}>Rate</th>
+                            <th style={{ textAlign: 'right' }}>Amount</th>
+                          </>
+                        ) : (
+                          <>
+                            <th style={{ textAlign: 'right' }}>Rate</th>
+                            <th style={{ textAlign: 'right' }}>Amount</th>
+                            <th style={{ textAlign: 'right' }}>Rate</th>
+                            <th style={{ textAlign: 'right' }}>Amount</th>
+                          </>
+                        )}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {hsnRows.map((row, idx) => {
+                        const halfRate = (row.gstRate / 2).toFixed(row.gstRate % 2 === 0 ? 0 : 1);
+                        return (
+                          <tr key={idx}>
+                            <td>{row.hsn}</td>
+                            <td style={{ textAlign: 'right' }}>
+                              {row.taxable.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </td>
+                            {isInterState ? (
+                              <>
+                                <td style={{ textAlign: 'right' }}>{row.gstRate}%</td>
+                                <td style={{ textAlign: 'right' }}>
+                                  {row.igst.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                </td>
+                              </>
+                            ) : (
+                              <>
+                                <td style={{ textAlign: 'right' }}>{halfRate}%</td>
+                                <td style={{ textAlign: 'right' }}>
+                                  {row.cgst.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                </td>
+                                <td style={{ textAlign: 'right' }}>{halfRate}%</td>
+                                <td style={{ textAlign: 'right' }}>
+                                  {row.sgst.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                </td>
+                              </>
+                            )}
+                            <td style={{ textAlign: 'right' }}>
+                              {row.totalTax.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                      <tr className="tally-hsn-total">
+                        <td style={{ textAlign: 'right', fontWeight: 700 }}>Total</td>
+                        <td style={{ textAlign: 'right', fontWeight: 700 }}>
+                          {baseSubtotal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        </td>
+                        {isInterState ? (
+                          <>
+                            <td />
+                            <td style={{ textAlign: 'right', fontWeight: 700 }}>
+                              {igstAmount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </td>
+                          </>
+                        ) : (
+                          <>
+                            <td />
+                            <td style={{ textAlign: 'right', fontWeight: 700 }}>
+                              {cgstAmount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </td>
+                            <td />
+                            <td style={{ textAlign: 'right', fontWeight: 700 }}>
+                              {sgstAmount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                            </td>
+                          </>
+                        )}
+                        <td style={{ textAlign: 'right', fontWeight: 700 }}>
+                          {totalTax.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+
+                  {/* 5. Tax Amount (in words) */}
+                  <div className="tally-tax-words-band">
+                    <span>Tax Amount (in words) : </span>
+                    <strong>INR {taxInWords}</strong>
+                  </div>
+
+                  {/* 6. Declaration & Authorised Signatory */}
+                  <div className="tally-footer-grid">
+                    <div className="tally-declaration-col">
+                      <div style={{ textDecoration: 'underline', fontWeight: 600, marginBottom: '4px' }}>
+                        Declaration
+                      </div>
+                      <div>{termsText}</div>
+                      {notesText && <div style={{ marginTop: '4px', color: '#475569' }}>{notesText}</div>}
+                    </div>
+                    <div className="tally-signature-col">
+                      <div style={{ fontWeight: 700, fontSize: '0.78rem' }}>for {orgName}</div>
+                      <div style={{ fontSize: '0.76rem', color: '#334155', marginTop: '2.5rem' }}>
+                        Authorised Signatory
+                      </div>
+                    </div>
+                  </div>
                 </div>
 
-                {/* 6. Declaration & Authorised Signatory */}
-                <div className="tally-footer-grid">
-                  <div className="tally-declaration-col">
-                    <div style={{ textDecoration: 'underline', fontWeight: 600, marginBottom: '4px' }}>
-                      Declaration
-                    </div>
-                    <div>{termsText}</div>
-                    {notesText && <div style={{ marginTop: '4px', color: '#475569' }}>{notesText}</div>}
-                  </div>
-                  <div className="tally-signature-col">
-                    <div style={{ fontWeight: 700, fontSize: '0.78rem' }}>for {orgName}</div>
-                    <div style={{ fontSize: '0.76rem', color: '#334155', marginTop: '2.5rem' }}>
-                      Authorised Signatory
-                    </div>
-                  </div>
+                <div className="tally-bottom-caption">
+                  This is a Computer Generated {doc.doc_type === 'ESTIMATE' ? 'Estimate' : 'Invoice'}
                 </div>
-              </div>
-
-              <div className="tally-bottom-caption">
-                This is a Computer Generated {doc.doc_type === 'ESTIMATE' ? 'Estimate' : 'Invoice'}
               </div>
             </div>
-          </div>
-        );
-      })()
+          );
+        })()
       )}
     </div>
   );
