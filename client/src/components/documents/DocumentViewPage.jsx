@@ -317,44 +317,43 @@ export default function DocumentViewPage({
 
           <table className="thermal-items-table">
             <colgroup>
-              <col style={{ width: '30%' }} />
-              <col style={{ width: '12%' }} />
-              <col style={{ width: '20%' }} />
-              <col style={{ width: '18%' }} />
-              <col style={{ width: '20%' }} />
+              <col style={{ width: '40%' }} />
+              <col style={{ width: '14%' }} />
+              <col style={{ width: '22%' }} />
+              <col style={{ width: '24%' }} />
             </colgroup>
             <thead>
               <tr>
                 <th style={{ textAlign: 'left' }}>Item</th>
                 <th style={{ textAlign: 'center' }}>Qty</th>
-                <th style={{ textAlign: 'right' }}>Base</th>
-                <th style={{ textAlign: 'right' }}>Tax</th>
+                <th style={{ textAlign: 'right' }}>Rate</th>
                 <th style={{ textAlign: 'right' }}>Total</th>
               </tr>
             </thead>
             <tbody>
               {validItems.length > 0 ? (
                 validItems.map((item, idx) => {
+                  const qty = Number(item.qty) || 0;
                   const lineTotal =
                     item.line_total !== undefined && item.line_total !== null
                       ? Number(item.line_total)
-                      : (item.qty * item.unit_price) || 0;
-                  const itemGst = item.gst_rate !== undefined ? item.gst_rate : (doc.tax_pct || 0);
-                  const itemTax = Math.round(lineTotal * (itemGst / 100) * 100) / 100;
-                  const itemBase = Math.round((lineTotal - itemTax) * 100) / 100;
+                      : (qty * (Number(item.unit_price) || 0)) || 0;
+                  const unitRate =
+                    item.unit_price !== undefined && item.unit_price !== null
+                      ? Number(item.unit_price)
+                      : (qty > 0 ? lineTotal / qty : lineTotal);
                   return (
                     <tr key={item.id || idx}>
                       <td style={{ fontWeight: 600, wordBreak: 'break-word' }}>{item.product_name}</td>
                       <td style={{ textAlign: 'center' }}>{item.qty}</td>
-                      <td style={{ textAlign: 'right' }}>{formatCurrency(itemBase)}</td>
-                      <td style={{ textAlign: 'right' }}>{formatCurrency(itemTax)}</td>
+                      <td style={{ textAlign: 'right' }}>{formatCurrency(unitRate)}</td>
                       <td style={{ textAlign: 'right', fontWeight: 700 }}>{formatCurrency(lineTotal)}</td>
                     </tr>
                   );
                 })
               ) : (
                 <tr>
-                  <td colSpan="5" style={{ textAlign: 'center', padding: '12px 0' }}>No items</td>
+                  <td colSpan="4" style={{ textAlign: 'center', padding: '12px 0' }}>No items</td>
                 </tr>
               )}
             </tbody>
@@ -363,15 +362,6 @@ export default function DocumentViewPage({
           <div className="thermal-divider" />
 
           <div className="thermal-totals">
-            <div className="thermal-total-row">
-              <span>Base Price</span>
-              <span>{formatCurrency(baseSubtotal)}</span>
-            </div>
-            <div className="thermal-total-row">
-              <span>Total Tax</span>
-              <span>{formatCurrency(totalTax)}</span>
-            </div>
-            <div className="thermal-divider" />
             <div className="thermal-total-row thermal-grand-total">
               <span>Total</span>
               <span>{formatCurrency(doc.total)}</span>
