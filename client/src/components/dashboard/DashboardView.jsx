@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   IndianRupee,
   Clock,
@@ -11,6 +11,8 @@ import {
   Eye,
   CheckCircle2,
 } from 'lucide-react';
+import BatchDashboardSection from '../batches/BatchDashboardSection';
+import { api } from '../../api';
 import { formatCurrency } from '../../utils/formatters';
 
 export default function DashboardView({
@@ -20,6 +22,12 @@ export default function DashboardView({
   setActiveTab,
   canDo = () => true,
 }) {
+  const [batchEnabled, setBatchEnabled] = useState(false);
+
+  useEffect(() => {
+    api.getBatchStatus().then((r) => setBatchEnabled(Boolean(r?.data?.enabled))).catch(() => setBatchEnabled(false));
+  }, []);
+
   // Extract exact requested properties from API
   const totalInvoiced = dashboardData?.totalInvoiced ?? 0;
   const outstanding = dashboardData?.outstanding ?? 0;
@@ -290,6 +298,8 @@ export default function DashboardView({
           )}
         </div>
       </div>
+
+      {batchEnabled && <BatchDashboardSection />}
     </div>
   );
 }

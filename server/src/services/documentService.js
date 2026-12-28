@@ -4,6 +4,7 @@ const sequenceService = require('./sequenceService');
 const productService = require('./productService');
 const customerService = require('./customerService');
 const settingsService = require('./settingsService');
+const batchService = require('./batchService');
 
 function formatDocument(row) {
   const total = parseFloat(row.total) || 0;
@@ -277,6 +278,7 @@ async function createDocument(data) {
       gst_rate: itemGstRate,
       discount_pct: itemDiscountPct,
       discount_amount: itemDiscountAmount,
+      ...(item.batch_id ? { batch_id: String(item.batch_id).trim() } : {}),
     });
   }
 
@@ -308,29 +310,43 @@ async function createDocument(data) {
 
   const normalizedStatus = status.toUpperCase().trim();
   const balanceDue = normalizedStatus === 'PAID' ? 0 : total;
+  const isStockDoc = normalizedType === 'INVOICE' || normalizedType === 'MEMO';
+  const batchEnabled = isStockDoc
+    ? await batchService.getBatchStatus().then((s) => s.enabled).catch(() => false)
+    : false;
 
-  // 1b. If INVOICE or MEMO (Cash Memo), ensure every product exists in inventory and has sufficient stock
-  if (normalizedType === 'INVOICE' || normalizedType === 'MEMO') {
+  // 1b. If INVOICE or MEMO (Cash Memo), ensure stock availability
+  if (isStockDoc && !batchEnabled) {
     await validateInventoryAvailability(preparedItems);
   }
 
   // 2. Generate sequential document number (INV-0001, EST-0001, MEMO-0001)
   const docNo = await sequenceService.getNextDocNumber(normalizedType);
 
-  // 3. If INVOICE or MEMO (Cash Memo), deduct stock and record stock movements
-  if (normalizedType === 'INVOICE' || normalizedType === 'MEMO') {
-    const label = normalizedType === 'MEMO' ? 'Cash Memo' : 'Invoice';
-    for (const item of preparedItems) {
-      if (item.product_id) {
-        try {
-          await productService.adjustStock(
-            item.product_id,
-            -item.qty,
-            `${label} ${docNo}`,
-            docId
-          );
-        } catch (err) {
-          console.warn(`Stock deduction warning for product ${item.product_id}:`, err.message);
+  // 3. If INVOICE or MEMO (Cash Memo), deduct stock (batch-aware when flag is ON, else legacy)
+  if (isStockDoc) {
+    if (batchEnabled) {
+      await batchService.allocateSaleBatchesForDocument({
+        doc_id: docId,
+        doc_no: docNo,
+        doc_type: normalizedType,
+        items: preparedItems,
+        idempotency_key: data.idempotency_key || null,
+      });
+    } else {
+      const label = normalizedType === 'MEMO' ? 'Cash Memo' : 'Invoice';
+      for (const item of preparedItems) {
+        if (item.product_id) {
+          try {
+            await productService.adjustStock(
+              item.product_id,
+              -item.qty,
+              `${label} ${docNo}`,
+              docId
+            );
+          } catch (err) {
+            console.warn(`Stock deduction warning for product ${item.product_id}:`, err.message);
+          }
         }
       }
     }
@@ -364,17 +380,8 @@ async function createDocument(data) {
 
   await sheetService.appendRow('documents', documentRow);
 
-  // 5. Save all document items (fallback gracefully if Supabase schema lacks discount columns yet)
-  try {
-    await sheetService.appendRows('document_items', preparedItems);
-  } catch (err) {
-    if (/Could not find the 'discount_/i.test(String(err.message || ''))) {
-      const legacyItems = preparedItems.map(({ discount_pct: _dp, discount_amount: _da, ...rest }) => rest);
-      await sheetService.appendRows('document_items', legacyItems);
-    } else {
-      throw err;
-    }
-  }
+  // 5. Save all document items (fallback gracefully if Supabase schema lacks discount/batch columns yet)
+  await saveDocumentItems(preparedItems);
 
   return {
     ...documentRow,
@@ -400,24 +407,39 @@ async function updateDocumentStatus(docId, newStatus) {
 
   // If cancelling an invoice or cash memo that was not already cancelled, restore inventory stock
   if ((existing.doc_type === 'INVOICE' || existing.doc_type === 'MEMO') && statusUpper === 'CANCELLED' && existing.status !== 'CANCELLED') {
-    const label = existing.doc_type === 'MEMO' ? 'Cash Memo' : 'Invoice';
-    const allItems = await sheetService.readTab('document_items');
-    const items = allItems.filter((item) => String(item.doc_id).trim() === existing.doc_id);
+    const batchEnabled = await batchService.getBatchStatus().then((s) => s.enabled).catch(() => false);
+    let restoredViaBatches = false;
+    if (batchEnabled) {
+      const restored = await batchService.restoreBatchesForDoc({
+        doc_id: existing.doc_id,
+        restore_type: 'CANCEL_RESTORE',
+        notes: `Cancelled ${existing.doc_type === 'MEMO' ? 'Cash Memo' : 'Invoice'} ${existing.doc_no}`,
+      });
+      if (Array.isArray(restored) && restored.length > 0) {
+        restoredViaBatches = true;
+      }
+    }
 
-    for (const item of items) {
-      if (item.product_id) {
-        try {
-          const qty = parseFloat(item.qty) || 0;
-          if (qty > 0) {
-            await productService.adjustStock(
-              item.product_id,
-              qty, // positive qty restores the deducted stock
-              `Cancelled ${label} ${existing.doc_no}`,
-              existing.doc_id
-            );
+    if (!restoredViaBatches) {
+      const label = existing.doc_type === 'MEMO' ? 'Cash Memo' : 'Invoice';
+      const allItems = await sheetService.readTab('document_items');
+      const items = allItems.filter((item) => String(item.doc_id).trim() === existing.doc_id);
+
+      for (const item of items) {
+        if (item.product_id) {
+          try {
+            const qty = parseFloat(item.qty) || 0;
+            if (qty > 0) {
+              await productService.adjustStock(
+                item.product_id,
+                qty, // positive qty restores the deducted stock
+                `Cancelled ${label} ${existing.doc_no}`,
+                existing.doc_id
+              );
+            }
+          } catch (err) {
+            console.warn(`Stock restock warning for product ${item.product_id}:`, err.message);
           }
-        } catch (err) {
-          console.warn(`Stock restock warning for product ${item.product_id}:`, err.message);
         }
       }
     }
@@ -532,8 +554,8 @@ async function saveDocumentItems(preparedItems) {
   try {
     await sheetService.appendRows('document_items', preparedItems);
   } catch (err) {
-    if (/Could not find the 'discount_/i.test(String(err.message || ''))) {
-      const legacyItems = preparedItems.map(({ discount_pct: _dp, discount_amount: _da, ...rest }) => rest);
+    if (/Could not find the '(discount_|batch_id)/i.test(String(err.message || ''))) {
+      const legacyItems = preparedItems.map(({ discount_pct: _dp, discount_amount: _da, batch_id: _bid, ...rest }) => rest);
       await sheetService.appendRows('document_items', legacyItems);
     } else {
       throw err;
@@ -594,6 +616,7 @@ function calculateDocumentLines(items, docDiscountPct, docId) {
       gst_rate: itemGstRate,
       discount_pct: itemDiscountPct,
       discount_amount: itemDiscountAmount,
+      ...(item.batch_id ? { batch_id: String(item.batch_id).trim() } : {}),
     });
   }
 
@@ -655,8 +678,13 @@ async function updateDocument(docId, data) {
     throw new Error('Document must contain at least one item.');
   }
 
+  const batchEnabledOnEdit =
+    (existing.doc_type === 'INVOICE' || existing.doc_type === 'MEMO')
+      ? await batchService.getBatchStatus().then((s) => s.enabled).catch(() => false)
+      : false;
+
   // Ensure every product exists in inventory and has sufficient stock (accounting for old qty)
-  if (existing.doc_type === 'INVOICE' || existing.doc_type === 'MEMO') {
+  if ((existing.doc_type === 'INVOICE' || existing.doc_type === 'MEMO') && !batchEnabledOnEdit) {
     await validateInventoryAvailability(preparedItems, existing.items || []);
   }
 
@@ -678,29 +706,49 @@ async function updateDocument(docId, data) {
 
   // Reconcile stock delta for invoices and cash memos: restore old qty, deduct new qty
   if (existing.doc_type === 'INVOICE' || existing.doc_type === 'MEMO') {
-    const label = existing.doc_type === 'MEMO' ? 'Cash Memo' : 'Invoice';
-    const qtyDeltas = new Map();
-    for (const oldItem of existing.items || []) {
-      if (oldItem.product_id) {
-        qtyDeltas.set(oldItem.product_id, (qtyDeltas.get(oldItem.product_id) || 0) + (parseFloat(oldItem.qty) || 0));
+    let handledViaBatches = false;
+    if (batchEnabledOnEdit) {
+      const restored = await batchService.restoreBatchesForDoc({
+        doc_id: existing.doc_id,
+        restore_type: 'CANCEL_RESTORE',
+        notes: `${existing.doc_type === 'MEMO' ? 'Cash Memo' : 'Invoice'} ${existing.doc_no} edited`,
+      });
+      if (Array.isArray(restored) && restored.length > 0) {
+        await batchService.allocateSaleBatchesForDocument({
+          doc_id: existing.doc_id,
+          doc_no: existing.doc_no,
+          doc_type: existing.doc_type,
+          items: preparedItems,
+        });
+        handledViaBatches = true;
       }
     }
-    for (const newItem of preparedItems) {
-      if (newItem.product_id) {
-        qtyDeltas.set(newItem.product_id, (qtyDeltas.get(newItem.product_id) || 0) - (parseFloat(newItem.qty) || 0));
+
+    if (!handledViaBatches) {
+      const label = existing.doc_type === 'MEMO' ? 'Cash Memo' : 'Invoice';
+      const qtyDeltas = new Map();
+      for (const oldItem of existing.items || []) {
+        if (oldItem.product_id) {
+          qtyDeltas.set(oldItem.product_id, (qtyDeltas.get(oldItem.product_id) || 0) + (parseFloat(oldItem.qty) || 0));
+        }
       }
-    }
-    for (const [productId, delta] of qtyDeltas.entries()) {
-      if (delta !== 0) {
-        try {
-          await productService.adjustStock(
-            productId,
-            delta,
-            `${label} ${existing.doc_no} edited`,
-            existing.doc_id
-          );
-        } catch (err) {
-          console.warn(`Stock adjustment warning for product ${productId}:`, err.message);
+      for (const newItem of preparedItems) {
+        if (newItem.product_id) {
+          qtyDeltas.set(newItem.product_id, (qtyDeltas.get(newItem.product_id) || 0) - (parseFloat(newItem.qty) || 0));
+        }
+      }
+      for (const [productId, delta] of qtyDeltas.entries()) {
+        if (delta !== 0) {
+          try {
+            await productService.adjustStock(
+              productId,
+              delta,
+              `${label} ${existing.doc_no} edited`,
+              existing.doc_id
+            );
+          } catch (err) {
+            console.warn(`Stock adjustment warning for product ${productId}:`, err.message);
+          }
         }
       }
     }

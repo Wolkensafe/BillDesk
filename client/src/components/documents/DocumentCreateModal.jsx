@@ -61,6 +61,8 @@ export default function DocumentCreateModal({
   const [products, setProducts] = useState([]);
   const [customers, setCustomers] = useState([]);
   const [settings, setSettings] = useState(null);
+  const [batchEnabled, setBatchEnabled] = useState(false);
+  const [activeBatches, setActiveBatches] = useState([]);
 
   // O(1) product lookup index by Product ID for large catalogs (1,000+ products)
   const productByIdMap = useMemo(() => {
@@ -105,15 +107,23 @@ export default function DocumentCreateModal({
 
   const fetchInitialData = useCallback(async () => {
     try {
-      const [prodRes, custRes, setRes] = await Promise.all([
+      const [prodRes, custRes, setRes, batchStatusRes] = await Promise.all([
         api.getProducts(),
         api.getCustomers(),
         api.getSettings(),
+        api.getBatchStatus().catch(() => ({ data: { enabled: false } })),
       ]);
       setProducts(prodRes.data || []);
       setCustomers(custRes.data || []);
       const sets = setRes.data || {};
       setSettings(sets);
+      const isBatchOn = Boolean(batchStatusRes?.data?.enabled);
+      setBatchEnabled(isBatchOn);
+      if (isBatchOn) {
+        api.getBatches().then((bRes) => setActiveBatches(bRes.data || [])).catch(() => setActiveBatches([]));
+      } else {
+        setActiveBatches([]);
+      }
       setPlaceOfSupply((prev) => prev || sets.org_state || defaultOrgState);
       if (sets.terms) {
         setCustomTerms(sets.terms);
@@ -493,7 +503,9 @@ export default function DocumentCreateModal({
           unit_price: parseFloat(i.unit_price) || 0,
           gst_rate: parseFloat(i.gst_rate) || 0,
           discount_pct: Math.min(100, Math.max(0, parseFloat(i.discount_pct) || 0)),
+          ...(batchEnabled && i.batch_id ? { batch_id: i.batch_id } : {}),
         })),
+        ...(batchEnabled ? { idempotency_key: `doc-${Date.now()}-${Math.random().toString(36).slice(2, 8)}` } : {}),
       };
 
       const res = editingDoc?.doc_id
@@ -922,6 +934,33 @@ export default function DocumentCreateModal({
                             {item.qty > item.stock_qty && ' (Exceeds available stock)'}
                           </div>
                         )}
+                        {batchEnabled && (docType === 'INVOICE' || docType === 'MEMO') && item.product_id && (() => {
+                          const prodBatches = activeBatches.filter((b) => b.product_id === item.product_id);
+                          if (prodBatches.length === 0) return null;
+                          return (
+                            <select
+                              aria-label={`Batch for ${item.product_name}`}
+                              value={item.batch_id || ''}
+                              onChange={(e) => handleItemChange(idx, 'batch_id', e.target.value)}
+                              style={{
+                                marginTop: '4px',
+                                fontSize: '0.72rem',
+                                padding: '2px 4px',
+                                border: '1px solid #cbd5e1',
+                                borderRadius: '4px',
+                                background: '#ffffff',
+                                maxWidth: '100%',
+                              }}
+                            >
+                              <option value="">Auto (FEFO/FIFO)</option>
+                              {prodBatches.map((b) => (
+                                <option key={b.id} value={b.id}>
+                                  {b.batch_no} · MRP ₹{b.mrp} · Rem {b.remaining_qty}{b.expiry_date ? ` · Exp ${b.expiry_date}` : ''}
+                                </option>
+                              ))}
+                            </select>
+                          );
+                        })()}
                       </div>
 
                       <div style={{ textAlign: 'center', fontFamily: 'monospace', fontSize: '0.82rem', color: '#475569' }}>

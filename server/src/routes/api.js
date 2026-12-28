@@ -9,6 +9,7 @@ const documentController = require('../controllers/documentController');
 const dashboardController = require('../controllers/dashboardController');
 const settingsController = require('../controllers/settingsController');
 const teamController = require('../controllers/teamController');
+const batchRoutes = require('./batchRoutes');
 const supabaseAuth = require('../middlewares/supabaseAuth');
 const requirePermission = require('../middlewares/requirePermission');
 const { createRateLimiter } = require('../middlewares/rateLimiter');
@@ -55,6 +56,9 @@ router.post('/products', requirePermission('inventory', 'create'), productContro
 router.put('/products/:id', requirePermission('inventory', 'edit'), productController.updateProduct);
 router.delete('/products/:id', requirePermission('inventory', 'delete'), productController.deleteProduct);
 router.get('/stock-movements', requirePermission('inventory', 'view_movement_logs'), productController.getStockMovements);
+
+// ── Batch Costing & Profit Add-On (Feature-Flagged) ───────────
+router.use('/batches', batchRoutes);
 
 // ── Customers ─────────────────────────────────────────────────
 router.get('/customers', requirePermission('invoices', 'view'), customerController.getCustomers);

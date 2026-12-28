@@ -7,7 +7,9 @@ import {
   AlertCircle,
   XCircle,
   Edit2,
+  RotateCcw,
 } from 'lucide-react';
+import Modal from '../common/Modal';
 import { api } from '../../api';
 import { formatCurrency, numberToWordsINR } from '../../utils/formatters';
 
@@ -24,6 +26,9 @@ export default function DocumentViewPage({
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
   const [error, setError] = useState(null);
+  const [batchEnabled, setBatchEnabled] = useState(false);
+  const [isReturnOpen, setIsReturnOpen] = useState(false);
+  const [returnQtys, setReturnQtys] = useState({});
 
   useEffect(() => {
     if (documentId) {
@@ -35,12 +40,14 @@ export default function DocumentViewPage({
     setLoading(true);
     setError(null);
     try {
-      const [docRes, setRes] = await Promise.all([
+      const [docRes, setRes, batchStatusRes] = await Promise.all([
         api.getDocument(documentId),
         api.getSettings(),
+        api.getBatchStatus().catch(() => ({ data: { enabled: false } })),
       ]);
       setDoc(docRes.data);
       setSettings(setRes.data || {});
+      setBatchEnabled(Boolean(batchStatusRes?.data?.enabled));
     } catch (err) {
       setError(err.message || 'Failed to load document');
     } finally {
@@ -121,6 +128,33 @@ export default function DocumentViewPage({
       setTimeout(() => {
         document.title = originalTitle;
       }, 1000);
+    }
+  }
+
+  async function handleSubmitSalesReturn(e) {
+    e.preventDefault();
+    const itemsToReturn = Object.entries(returnQtys)
+      .filter(([, q]) => parseFloat(q) > 0)
+      .map(([product_id, qty]) => ({ product_id, qty: parseFloat(qty) }));
+    if (itemsToReturn.length === 0) {
+      setError('Enter return quantity for at least one product.');
+      return;
+    }
+    setActionLoading(true);
+    setError(null);
+    try {
+      await api.recordSalesReturn({
+        doc_id: doc.doc_id,
+        items: itemsToReturn,
+        idempotency_key: `ret-${doc.doc_id}-${Date.now()}`,
+      });
+      setIsReturnOpen(false);
+      await loadDocumentAndSettings();
+      if (onDocUpdated) onDocUpdated();
+    } catch (err) {
+      setError(err.message || 'Failed to record sales return.');
+    } finally {
+      setActionLoading(false);
     }
   }
 
@@ -280,6 +314,24 @@ export default function DocumentViewPage({
               title={`Cancel ${isMemo ? 'cash memo' : 'invoice'} and restore stock`}
             >
               <XCircle size={16} /> Cancel {isMemo ? 'Cash Memo' : 'Invoice'}
+            </button>
+          )}
+
+          {batchEnabled && (isInvoice || isMemo) && doc.status !== 'CANCELLED' && canDo(isMemo ? 'memos' : 'invoices', 'edit') && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => {
+                const init = {};
+                for (const item of doc.items || []) {
+                  if (item.product_id) init[item.product_id] = '';
+                }
+                setReturnQtys(init);
+                setIsReturnOpen(true);
+              }}
+              disabled={actionLoading}
+            >
+              <RotateCcw size={16} /> Sales Return
             </button>
           )}
 
@@ -814,6 +866,37 @@ export default function DocumentViewPage({
             </div>
           );
         })()
+      )}
+
+      {batchEnabled && (
+        <Modal isOpen={isReturnOpen} onClose={() => setIsReturnOpen(false)} title={`Sales Return — ${doc.doc_no}`}>
+          <form onSubmit={handleSubmitSalesReturn} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+            {(doc.items || []).filter((i) => i.product_id).map((item, idx) => (
+              <div key={item.id || idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
+                <div style={{ fontSize: '0.875rem' }}>
+                  <strong>{item.product_name}</strong> <span style={{ color: 'var(--text-muted)' }}>(Sold: {item.qty})</span>
+                </div>
+                <input
+                  type="number"
+                  min="0"
+                  max={item.qty}
+                  step="0.001"
+                  placeholder="0"
+                  className="form-input"
+                  style={{ width: '100px' }}
+                  value={returnQtys[item.product_id] ?? ''}
+                  onChange={(e) => setReturnQtys({ ...returnQtys, [item.product_id]: e.target.value })}
+                />
+              </div>
+            ))}
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '0.5rem' }}>
+              <button type="button" className="btn btn-secondary" onClick={() => setIsReturnOpen(false)}>Cancel</button>
+              <button type="submit" className="btn btn-primary" disabled={actionLoading}>
+                {actionLoading ? 'Processing...' : 'Confirm Return'}
+              </button>
+            </div>
+          </form>
+        </Modal>
       )}
     </div>
   );

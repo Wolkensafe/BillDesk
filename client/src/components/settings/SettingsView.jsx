@@ -586,6 +586,28 @@ export default function SettingsView({ onSettingsSaved, onLogoPreviewChange, can
           </div>
         </div>
 
+        {/* Card 4: Optional Add-Ons (Off by default) */}
+        <div className="card">
+          <h2 className="card-title" style={{ marginBottom: '0.75rem' }}>Add-On Features</h2>
+          <label style={{ display: 'flex', alignItems: 'flex-start', gap: '10px', cursor: canManageOrg ? 'pointer' : 'default' }}>
+            <input
+              type="checkbox"
+              disabled={!canManageOrg}
+              checked={String(settings.batch_costing_enabled || 'false').toLowerCase() === 'true'}
+              onChange={(e) => handleChange('batch_costing_enabled', e.target.checked ? 'true' : 'false')}
+              style={{ marginTop: '3px' }}
+            />
+            <div>
+              <div style={{ fontWeight: 600, fontSize: '0.9rem' }}>
+                Batch Costing, Multi-MRP, Price Tracking &amp; Gross Profit Reporting
+              </div>
+              <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)', marginTop: '2px' }}>
+                Off by default. Enables supplier purchase batches, FIFO/FEFO/manual batch billing, MRP ceiling enforcement, return restoration, and profit analytics.
+              </div>
+            </div>
+          </label>
+        </div>
+
         {canManageOrg && (
           <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '1rem' }}>
             <button

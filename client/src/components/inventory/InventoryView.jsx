@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import Modal from '../common/Modal';
+import BatchInventorySection from '../batches/BatchInventorySection';
 import { api } from '../../api';
 import { formatCurrency } from '../../utils/formatters';
 
@@ -18,7 +19,8 @@ export default function InventoryView({ refreshTrigger, canDo = () => true }) {
   const [movements, setMovements] = useState([]);
   const [loading, setLoading] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [activeTab, setActiveTab] = useState('products'); // 'products' or 'movements'
+  const [activeTab, setActiveTab] = useState('products'); // 'products' or 'movements' or 'batches'
+  const [batchEnabled, setBatchEnabled] = useState(false);
 
   // Form Modal state (Add or Edit)
   const [isFormOpen, setIsFormOpen] = useState(false);
@@ -43,6 +45,7 @@ export default function InventoryView({ refreshTrigger, canDo = () => true }) {
   useEffect(() => {
     loadProducts(searchQuery);
     loadMovements();
+    api.getBatchStatus().then((r) => setBatchEnabled(Boolean(r?.data?.enabled))).catch(() => setBatchEnabled(false));
   }, [refreshTrigger]);
 
   // Debounced search on typing
@@ -279,6 +282,14 @@ export default function InventoryView({ refreshTrigger, canDo = () => true }) {
                 <History size={14} /> Movement Logs ({movements.length})
               </button>
             )}
+            {batchEnabled && (
+              <button
+                className={`btn btn-sm ${activeTab === 'batches' ? 'btn-primary' : 'btn-secondary'}`}
+                onClick={() => setActiveTab('batches')}
+              >
+                Batches &amp; Purchases
+              </button>
+            )}
           </div>
 
           {/* Search Box */}
@@ -490,6 +501,16 @@ export default function InventoryView({ refreshTrigger, canDo = () => true }) {
             </tbody>
           </table>
         </div>
+      )}
+
+      {batchEnabled && activeTab === 'batches' && (
+        <BatchInventorySection
+          products={products}
+          onStockUpdated={() => {
+            loadProducts(searchQuery);
+            loadMovements();
+          }}
+        />
       )}
 
       {/* Add / Edit Product Modal */}

@@ -198,4 +198,55 @@ export const api = {
     request(`/team/members/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     }),
+
+  // Batch Costing, Multi-MRP & Profit Add-On
+  getBatchStatus: () => request('/batches/status'),
+  getSuppliers: () => request('/batches/suppliers'),
+  createSupplier: (supplier) =>
+    request('/batches/suppliers', {
+      method: 'POST',
+      body: JSON.stringify(supplier),
+    }),
+  getBatches: (productId = '', includeEmpty = false) => {
+    const params = new URLSearchParams();
+    if (productId) params.set('productId', productId);
+    if (includeEmpty) params.set('includeEmpty', 'true');
+    const qs = params.toString();
+    return request(`/batches${qs ? `?${qs}` : ''}`);
+  },
+  createPurchaseBatch: (payload) =>
+    request('/batches/purchase', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  createOpeningBatch: (payload) =>
+    request('/batches/opening', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getBatchPriceChanges: (productId = '') =>
+    request(`/batches/price-changes${productId ? `?productId=${encodeURIComponent(productId)}` : ''}`),
+  getBatchAllocations: (docId) =>
+    request(`/batches/allocations/${encodeURIComponent(docId)}`),
+  recordSalesReturn: (payload) =>
+    request('/batches/returns', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  recordBatchLoss: (payload) =>
+    request('/batches/losses', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  reconcileBatches: (payload = { mode: 'CHECK' }) =>
+    request('/batches/reconcile', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getBatchReports: () => request('/batches/reports'),
+  updateBatchAlertConfig: (cfg) =>
+    request('/batches/alerts/config', {
+      method: 'PUT',
+      body: JSON.stringify(cfg),
+    }),
 };
