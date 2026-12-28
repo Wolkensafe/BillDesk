@@ -446,9 +446,10 @@ async function createOpeningBatch(data = {}) {
 //  QUERY BATCHES & PRICE CHANGES
 // ──────────────────────────────────────────────────────────────
 
-async function listBatches({ product_id = null, include_empty = false } = {}) {
+async function listBatches({ product_id = null, include_empty = false, canViewFinancials = true } = {}) {
   await assertBatchCostingEnabled();
   const today = new Date().toISOString().split('T')[0];
+  const todayMs = new Date(`${today}T00:00:00Z`).getTime();
 
   let batches = [];
   let suppliersById = new Map();
@@ -487,8 +488,15 @@ async function listBatches({ product_id = null, include_empty = false } = {}) {
     const exp = b.expiry_date || null;
     let daysToExpiry = null;
     if (exp) {
-      const diffMs = new Date(`${exp}T00:00:00Z`).getTime() - new Date(`${today}T00:00:00Z`).getTime();
+      const diffMs = new Date(`${exp}T00:00:00Z`).getTime() - todayMs;
       daysToExpiry = Math.ceil(diffMs / 86400000);
+    }
+    let ageDays = 0;
+    if (b.purchase_date) {
+      const pMs = new Date(`${String(b.purchase_date).slice(0, 10)}T00:00:00Z`).getTime();
+      if (!Number.isNaN(pMs)) {
+        ageDays = Math.max(0, Math.floor((todayMs - pMs) / 86400000));
+      }
     }
     return {
       id: b.id,
@@ -498,9 +506,10 @@ async function listBatches({ product_id = null, include_empty = false } = {}) {
       batch_no: b.batch_no,
       purchase_ref: b.purchase_ref || '',
       purchase_date: b.purchase_date,
+      age_days: ageDays,
       received_qty: decimal.round3(b.received_qty),
       remaining_qty: decimal.round3(b.remaining_qty),
-      unit_cost: decimal.round4(b.unit_cost),
+      unit_cost: canViewFinancials ? decimal.round4(b.unit_cost) : null,
       mrp: decimal.round2(b.mrp),
       gst_rate: decimal.round2(b.gst_rate),
       expiry_date: exp,
@@ -513,8 +522,209 @@ async function listBatches({ product_id = null, include_empty = false } = {}) {
   });
 }
 
-async function getPriceChanges({ product_id = null } = {}) {
+async function getOpeningSummary() {
   await assertBatchCostingEnabled();
+
+  let products = [];
+  let batches = [];
+
+  if (useSupabaseMode()) {
+    const orgId = sqlite.getCurrentOrgId();
+    const sb = getSbClient();
+    const [{ data: pData, error: pErr }, { data: bData, error: bErr }] = await Promise.all([
+      sb.from('products').select('product_id, name, unit, stock_qty, gst_rate').eq('org_id', orgId),
+      sb.from('inventory_batches').select('product_id, remaining_qty').eq('org_id', orgId),
+    ]);
+    if (pErr) throw httpError(pErr.message, 500);
+    if (bErr) throw httpError(bErr.message, 500);
+    products = pData || [];
+    batches = bData || [];
+  } else {
+    const db = sqlite.resolveDb();
+    products = db.prepare('SELECT product_id, name, unit, stock_qty, gst_rate FROM products').all();
+    batches = db.prepare('SELECT product_id, remaining_qty FROM inventory_batches').all();
+  }
+
+  const batchedByProduct = new Map();
+  for (const b of batches) {
+    const prev = batchedByProduct.get(b.product_id) || '0.000';
+    batchedByProduct.set(b.product_id, decimal.add(prev, String(b.remaining_qty || 0), 3));
+  }
+
+  return products
+    .map((p) => {
+      const systemQty = decimal.round3(String(p.stock_qty || 0));
+      const batchedQty = batchedByProduct.get(p.product_id) || '0.000';
+      const unbatchedQty = decimal.sub(systemQty, batchedQty, 3);
+      return {
+        product_id: p.product_id,
+        name: p.name,
+        unit: p.unit || 'pcs',
+        gst_rate: decimal.round2(String(p.gst_rate || 0)),
+        system_qty: systemQty,
+        batched_qty: batchedQty,
+        unbatched_qty: unbatchedQty,
+      };
+    })
+    .sort((a, b) => decimal.cmp(b.unbatched_qty, a.unbatched_qty) || String(a.name).localeCompare(String(b.name)));
+}
+
+async function importOpeningBatches({ rows = [], idempotency_key = null } = {}) {
+  await assertBatchCostingEnabled();
+  if (!Array.isArray(rows) || rows.length === 0) {
+    throw httpError('Import file must contain at least one opening batch row.', 400);
+  }
+
+  const cleanIdem = idempotency_key ? String(idempotency_key).trim() : null;
+  if (cleanIdem) {
+    const cached = await getIdempotentResult(cleanIdem);
+    if (cached) return cached;
+  }
+
+  const summary = await getOpeningSummary();
+  const unbatchedRemaining = new Map();
+  for (const s of summary) {
+    unbatchedRemaining.set(s.product_id, s.unbatched_qty);
+  }
+
+  const errors = [];
+  const normalizedRows = [];
+  const today = new Date().toISOString().split('T')[0];
+
+  rows.forEach((raw, idx) => {
+    const rowNum = idx + 2; // Excel 1-indexed header + row
+    const pid = String(raw.product_id || '').trim();
+    if (!pid || !unbatchedRemaining.has(pid)) {
+      errors.push(`Row ${rowNum}: Unknown product_id '${pid}'.`);
+      return;
+    }
+
+    let qty;
+    let unitCost;
+    let mrp;
+    let gstRate;
+    try {
+      qty = decimal.round3(raw.qty ?? raw.received_qty ?? '0');
+      unitCost = decimal.round4(raw.unit_cost ?? '0');
+      mrp = decimal.round2(raw.mrp ?? '0');
+      gstRate = decimal.round2(raw.gst_rate ?? '0');
+    } catch (e) {
+      errors.push(`Row ${rowNum}: ${e.message}`);
+      return;
+    }
+
+    if (decimal.cmp(qty, '0') <= 0) {
+      errors.push(`Row ${rowNum} (${pid}): Quantity must be greater than zero.`);
+      return;
+    }
+    if (decimal.cmp(unitCost, '0') < 0 || decimal.cmp(mrp, '0') < 0 || decimal.cmp(gstRate, '0') < 0) {
+      errors.push(`Row ${rowNum} (${pid}): Cost, MRP, and GST rate cannot be negative.`);
+      return;
+    }
+
+    const availUnbatched = unbatchedRemaining.get(pid);
+    if (decimal.cmp(qty, availUnbatched) > 0) {
+      errors.push(`Row ${rowNum} (${pid}): Opening qty (${qty}) exceeds available unbatched stock (${availUnbatched}).`);
+      return;
+    }
+
+    const expiryDate = raw.expiry_date ? String(raw.expiry_date).trim() : null;
+    if (expiryDate && !/^\d{4}-\d{2}-\d{2}$/.test(expiryDate)) {
+      errors.push(`Row ${rowNum} (${pid}): Expiry date '${expiryDate}' must be YYYY-MM-DD.`);
+      return;
+    }
+    const purchaseDate = raw.purchase_date ? String(raw.purchase_date).trim() : today;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(purchaseDate)) {
+      errors.push(`Row ${rowNum} (${pid}): Purchase date '${purchaseDate}' must be YYYY-MM-DD.`);
+      return;
+    }
+
+    unbatchedRemaining.set(pid, decimal.sub(availUnbatched, qty, 3));
+    normalizedRows.push({
+      product_id: pid,
+      batch_no: String(raw.batch_no || `OPEN-${rowNum}`).trim(),
+      purchase_date: purchaseDate,
+      qty,
+      unit_cost: unitCost,
+      mrp,
+      gst_rate: gstRate,
+      expiry_date: expiryDate,
+      notes: String(raw.notes || 'Excel opening stock import').trim(),
+      idempotency_key: cleanIdem ? `${cleanIdem}:row:${idx}` : null,
+    });
+  });
+
+  if (errors.length > 0) {
+    throw httpError(`Import validation failed:\n${errors.join('\n')}`, 400);
+  }
+
+  const created = [];
+  for (const r of normalizedRows) {
+    const batch = await createOpeningBatch(r);
+    created.push(batch);
+  }
+
+  const result = {
+    imported_count: created.length,
+    batches: created,
+  };
+  if (cleanIdem) {
+    await saveIdempotentResult(cleanIdem, 'OPENING_IMPORT', result);
+  }
+  return result;
+}
+
+async function getIdempotentResult(idempotencyKey) {
+  if (!idempotencyKey) return null;
+  const cleanKey = String(idempotencyKey).trim();
+  if (!cleanKey) return null;
+
+  if (useSupabaseMode()) {
+    const orgId = sqlite.getCurrentOrgId();
+    const { data } = await getSbClient()
+      .from('batch_idempotency')
+      .select('response_json')
+      .eq('org_id', orgId)
+      .eq('idempotency_key', cleanKey)
+      .maybeSingle();
+    return data?.response_json || null;
+  }
+
+  const db = sqlite.resolveDb();
+  const row = db
+    .prepare('SELECT response_json FROM batch_idempotency WHERE idempotency_key = ?')
+    .get(cleanKey);
+  return row ? JSON.parse(row.response_json) : null;
+}
+
+async function saveIdempotentResult(idempotencyKey, operation, payload) {
+  if (!idempotencyKey) return;
+  const cleanKey = String(idempotencyKey).trim();
+  if (!cleanKey) return;
+
+  if (useSupabaseMode()) {
+    const orgId = sqlite.getCurrentOrgId();
+    await getSbClient()
+      .from('batch_idempotency')
+      .upsert(
+        { org_id: orgId, idempotency_key: cleanKey, operation, response_json: payload },
+        { onConflict: 'org_id,idempotency_key' }
+      );
+    return;
+  }
+
+  const db = sqlite.resolveDb();
+  db.prepare(
+    `INSERT OR IGNORE INTO batch_idempotency (idempotency_key, operation, response_json, created_at)
+     VALUES (?, ?, ?, ?)`
+  ).run(cleanKey, operation, JSON.stringify(payload), new Date().toISOString());
+}
+
+async function getPriceChanges({ product_id = null, canViewFinancials = true } = {}) {
+  await assertBatchCostingEnabled();
+  if (!canViewFinancials) {
+    throw httpError('Access denied: financial visibility permission required for cost and price change history.', 403);
+  }
 
   let batches = [];
   let productsMap = new Map();
@@ -611,9 +821,9 @@ function computeLinePrices(item) {
       : decimal.mul(decimal.round4(item.unit_price || '0'), qty, 4);
 
   const sellingPriceInclGst = decimal.div(netLineTotal, qty, 2);
-  // Matches BillDesk documentService reverse-GST formula: tax = netLineTotal * (gst_rate / 100)
-  const lineTax = decimal.mul(netLineTotal, decimal.div(gstRate, '100', 6), 4);
-  const taxableTotal = decimal.max('0', decimal.sub(netLineTotal, lineTax, 4), 4);
+  // Inclusive GST extraction: taxable = discounted_price / (1 + GST_rate / 100); GST = price - taxable
+  const gstMultiplier = decimal.add('1', decimal.div(gstRate, '100', 6), 6);
+  const taxableTotal = decimal.div(netLineTotal, gstMultiplier, 4);
   const sellingPriceExclGst = decimal.div(taxableTotal, qty, 4);
 
   return {
@@ -671,12 +881,15 @@ function allocateLineInSqliteTx(db, params) {
     }
   }
 
-  const activeBatches = allProductBatches.filter((b) => decimal.cmp(b.remaining_qty, '0') > 0);
+  let candidateBatches = allProductBatches.filter((b) => decimal.cmp(b.remaining_qty, '0') > 0);
+  if (preferred_batch_id) {
+    candidateBatches = candidateBatches.filter((b) => b.id === preferred_batch_id);
+  }
   const nowIso = new Date().toISOString();
   let needed = qty;
   const allocations = [];
 
-  for (const batch of activeBatches) {
+  for (const batch of candidateBatches) {
     if (decimal.cmp(needed, '0') <= 0) break;
 
     if (decimal.cmp(batch.mrp, '0') > 0 && decimal.cmp(sellingPriceInclGst, batch.mrp) > 0) {
@@ -1343,7 +1556,11 @@ module.exports = {
   createPurchaseBatch,
   createOpeningBatch,
   listBatches,
+  getOpeningSummary,
+  importOpeningBatches,
   getPriceChanges,
+  getIdempotentResult,
+  saveIdempotentResult,
   allocateSaleBatches,
   allocateSaleBatchesForDocument,
   restoreBatchesForDoc,

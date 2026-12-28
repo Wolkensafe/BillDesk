@@ -506,6 +506,9 @@ export default function InventoryView({ refreshTrigger, canDo = () => true }) {
       {batchEnabled && activeTab === 'batches' && (
         <BatchInventorySection
           products={products}
+          canViewFinancials={canDo('dashboard', 'view_financials')}
+          canCreate={canDo('inventory', 'create')}
+          canEdit={canDo('inventory', 'edit')}
           onStockUpdated={() => {
             loadProducts(searchQuery);
             loadMovements();

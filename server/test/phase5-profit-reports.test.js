@@ -77,12 +77,12 @@ async function run() {
           gst_rate: '18',
         });
 
-        // Sell 2 units from b2 (FEFO since b2 has expiry) at ₹150 incl 18% GST -> tax=27, excl=123 -> GP = (123 - 120)*2 = 6.00 (margin ~2.44%)
+        // Sell 2 units from b2 (FEFO since b2 has expiry) at ₹129.80 incl 18% GST -> taxable = 259.60/1.18 = 220 (excl = 110/unit) -> GP = (110 - 120)*2 = -20.00 (negative margin)
         await batchService.allocateSaleBatches({
           doc_id: 'NEW-INV',
           product_id: 'P1',
           qty: '2',
-          line_total: '300.00',
+          line_total: '259.60',
           gst_rate: '18',
         });
 
@@ -108,17 +108,31 @@ async function run() {
         assert.strictEqual(report.supplier_price_trends.length, 1);
         assert.strictEqual(report.supplier_price_trends[0].points.length, 2);
 
-        // Profit excludes OLD-INV and counts only tracked NEW-INV (GP=6.00, Loss=100.00, Net=-94.00)
+        // Profit excludes OLD-INV and counts only tracked NEW-INV (GP=-20.00, Loss=100.00, Net=-120.00)
         assert.strictEqual(report.profit_report.untracked_sales_count, 1);
-        assert.strictEqual(report.profit_report.gross_sales_profit, '6.00');
+        assert.strictEqual(report.profit_report.gross_sales_profit, '-20.00');
         assert.strictEqual(report.profit_report.total_losses, '100.00');
-        assert.strictEqual(report.profit_report.net_gross_profit, '-94.00');
+        assert.strictEqual(report.profit_report.net_gross_profit, '-120.00');
 
-        // Alerts triggered: EXPIRING_SOON (7d <= 15d), PRICE_SPIKE (+20% >= 15%), LOW_MARGIN (2.44% < 5%)
+        // Alerts triggered: EXPIRING_SOON (7d <= 15d), PRICE_SPIKE (+20% >= 15%), LOW_MARGIN (-9.09% < 5%)
         const alertTypes = new Set(report.alerts.map((a) => a.type));
         assert(alertTypes.has('EXPIRING_SOON'), 'Expected EXPIRING_SOON alert');
         assert(alertTypes.has('PRICE_SPIKE'), 'Expected PRICE_SPIKE alert');
         assert(alertTypes.has('LOW_MARGIN'), 'Expected LOW_MARGIN alert');
+
+        // Verify role-based redaction hides all cost & profit figures when canViewFinancials = false
+        const restricted = await profitReportService.getBatchDashboardReport({ canViewFinancials: false });
+        assert.strictEqual(restricted.cost_restricted, true);
+        assert.strictEqual(restricted.stock_valuation.total_cost_value, null);
+        assert.strictEqual(restricted.profit_report, null);
+        assert.strictEqual(restricted.price_changes.length, 0);
+        assert.strictEqual(restricted.batch_stock[0].unit_cost, null);
+        assert(restricted.alerts.every((a) => a.type !== 'PRICE_SPIKE' && a.type !== 'LOW_MARGIN'));
+
+        await assert.rejects(
+          () => batchService.getPriceChanges({ canViewFinancials: false }),
+          /financial visibility permission/i
+        );
       });
     } finally {
       cleanup();

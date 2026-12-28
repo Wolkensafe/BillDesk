@@ -182,6 +182,17 @@ async function createDocument(data) {
     throw new Error('Document must have at least one line item.');
   }
 
+  const isStockDoc = normalizedType === 'INVOICE' || normalizedType === 'MEMO';
+  const batchEnabled = isStockDoc
+    ? await batchService.getBatchStatus().then((s) => s.enabled).catch(() => false)
+    : false;
+
+  const docIdemKey = data.idempotency_key ? `doc:${String(data.idempotency_key).trim()}` : null;
+  if (batchEnabled && docIdemKey) {
+    const cachedDoc = await batchService.getIdempotentResult(docIdemKey);
+    if (cachedDoc) return cachedDoc;
+  }
+
   // 1. Fetch company settings for org_state comparison
   let settings = {};
   try {
@@ -261,8 +272,11 @@ async function createDocument(data) {
     totalNetTotal += netLineTotal;
 
     const itemGstRate = typeof item.gst_rate === 'number' ? item.gst_rate : (parseFloat(item.gst_rate) || 0);
-    // Reverse GST calculation: tax is extracted from the net discounted selling price
-    const itemTax = netLineTotal * (itemGstRate / 100);
+    // When batch costing add-on is ON for INVOICE/MEMO: MRP includes GST -> taxable = discounted / (1 + rate), gst = discounted - taxable.
+    // When flag is OFF: preserve exact legacy reverse-GST formula untouched.
+    const itemTax = batchEnabled
+      ? Math.round((netLineTotal - netLineTotal / (1 + itemGstRate / 100)) * 100) / 100
+      : netLineTotal * (itemGstRate / 100);
     totalCalculatedTax += itemTax;
 
     preparedItems.push({
@@ -310,10 +324,6 @@ async function createDocument(data) {
 
   const normalizedStatus = status.toUpperCase().trim();
   const balanceDue = normalizedStatus === 'PAID' ? 0 : total;
-  const isStockDoc = normalizedType === 'INVOICE' || normalizedType === 'MEMO';
-  const batchEnabled = isStockDoc
-    ? await batchService.getBatchStatus().then((s) => s.enabled).catch(() => false)
-    : false;
 
   // 1b. If INVOICE or MEMO (Cash Memo), ensure stock availability
   if (isStockDoc && !batchEnabled) {
@@ -378,18 +388,39 @@ async function createDocument(data) {
     balance_due: balanceDue,
   };
 
-  await sheetService.appendRow('documents', documentRow);
+  try {
+    await sheetService.appendRow('documents', documentRow);
+    // 5. Save all document items (fallback gracefully if Supabase schema lacks discount/batch columns yet)
+    await saveDocumentItems(preparedItems);
+  } catch (saveErr) {
+    // Compensating rollback so bill save and batch allocation both succeed or both fail
+    if (isStockDoc && batchEnabled) {
+      try {
+        await batchService.restoreBatchesForDoc({
+          doc_id: docId,
+          restore_type: 'CANCEL_RESTORE',
+          notes: `Rollback after failed document save (${docNo})`,
+        });
+      } catch (rbErr) {
+        console.error('Failed compensating batch rollback:', rbErr.message);
+      }
+    }
+    throw saveErr;
+  }
 
-  // 5. Save all document items (fallback gracefully if Supabase schema lacks discount/batch columns yet)
-  await saveDocumentItems(preparedItems);
-
-  return {
+  const finalDocResponse = {
     ...documentRow,
     subtotal: Math.round(subtotal * 100) / 100,
     discount_amount: Math.round(discountAmount * 100) / 100,
     tax_amount: roundedTaxAmount,
     items: preparedItems,
   };
+
+  if (batchEnabled && docIdemKey) {
+    await batchService.saveIdempotentResult(docIdemKey, 'DOC_CREATE', finalDocResponse);
+  }
+
+  return finalDocResponse;
 }
 
 /**
@@ -563,7 +594,7 @@ async function saveDocumentItems(preparedItems) {
   }
 }
 
-function calculateDocumentLines(items, docDiscountPct, docId) {
+function calculateDocumentLines(items, docDiscountPct, docId, { inclusiveVatDivisor = false } = {}) {
   let subtotal = 0;
   let totalDiscountAmount = 0;
   let totalNetTotal = 0;
@@ -600,7 +631,9 @@ function calculateDocumentLines(items, docDiscountPct, docId) {
     totalNetTotal += netLineTotal;
 
     const itemGstRate = typeof item.gst_rate === 'number' ? item.gst_rate : (parseFloat(item.gst_rate) || 0);
-    const itemTax = netLineTotal * (itemGstRate / 100);
+    const itemTax = inclusiveVatDivisor
+      ? Math.round((netLineTotal - netLineTotal / (1 + itemGstRate / 100)) * 100) / 100
+      : netLineTotal * (itemGstRate / 100);
     totalCalculatedTax += itemTax;
 
     preparedItems.push({
@@ -665,6 +698,11 @@ async function updateDocument(docId, data) {
   const effectiveOrgState = (settings.org_state || 'Delhi').trim();
   const effectivePlaceOfSupply = (place_of_supply || effectiveOrgState).trim();
 
+  const batchEnabledOnEdit =
+    (existing.doc_type === 'INVOICE' || existing.doc_type === 'MEMO')
+      ? await batchService.getBatchStatus().then((s) => s.enabled).catch(() => false)
+      : false;
+
   const {
     preparedItems,
     subtotal,
@@ -672,16 +710,11 @@ async function updateDocument(docId, data) {
     total,
     roundedTaxAmount,
     docDiscountPct,
-  } = calculateDocumentLines(items, discount_pct, existing.doc_id);
+  } = calculateDocumentLines(items, discount_pct, existing.doc_id, { inclusiveVatDivisor: batchEnabledOnEdit });
 
   if (preparedItems.length === 0) {
     throw new Error('Document must contain at least one item.');
   }
-
-  const batchEnabledOnEdit =
-    (existing.doc_type === 'INVOICE' || existing.doc_type === 'MEMO')
-      ? await batchService.getBatchStatus().then((s) => s.enabled).catch(() => false)
-      : false;
 
   // Ensure every product exists in inventory and has sufficient stock (accounting for old qty)
   if ((existing.doc_type === 'INVOICE' || existing.doc_type === 'MEMO') && !batchEnabledOnEdit) {

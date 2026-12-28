@@ -86,12 +86,12 @@ async function updateAlertConfig(data = {}) {
   };
 }
 
-async function getBatchDashboardReport() {
+async function getBatchDashboardReport({ canViewFinancials = true } = {}) {
   await batchService.assertBatchCostingEnabled();
 
   const [batches, priceChanges, alertConfig, reconciliation] = await Promise.all([
-    batchService.listBatches({ include_empty: true }),
-    batchService.getPriceChanges(),
+    batchService.listBatches({ include_empty: true, canViewFinancials }),
+    canViewFinancials ? batchService.getPriceChanges({ canViewFinancials: true }) : Promise.resolve([]),
     getAlertConfig(),
     batchService.reconcileBatches({ mode: 'CHECK' }),
   ]);
@@ -301,7 +301,34 @@ async function getBatchDashboardReport() {
     });
   }
 
+  if (!canViewFinancials) {
+    const redactedBatches = activeBatches.map((b) => ({
+      ...b,
+      unit_cost: null,
+      cost_value: null,
+    }));
+    const operationalAlerts = alerts.filter((a) => a.type === 'EXPIRING_SOON' || a.type === 'EXPIRED' || a.type === 'RECONCILIATION');
+    return {
+      cost_restricted: true,
+      stock_valuation: {
+        total_cost_value: null,
+        total_mrp_value: totalMrpStockValue,
+        total_batched_units: totalBatchedUnits,
+        active_batch_count: activeBatches.length,
+      },
+      monthly_purchases: monthlyPurchases.map((m) => ({ ...m, total_cost: null })),
+      supplier_price_trends: [],
+      price_changes: [],
+      batch_stock: redactedBatches,
+      profit_report: null,
+      alert_config: alertConfig,
+      alerts: operationalAlerts,
+      reconciliation,
+    };
+  }
+
   return {
+    cost_restricted: false,
     stock_valuation: {
       total_cost_value: totalCostStockValue,
       total_mrp_value: totalMrpStockValue,

@@ -13,6 +13,8 @@ router.get('/status', requirePermission('inventory', 'view'), batchController.ge
 router.get('/suppliers', requirePermission('inventory', 'view'), batchController.listSuppliers);
 router.post('/suppliers', requirePermission('inventory', 'create'), batchController.createSupplier);
 router.get('/', requirePermission('inventory', 'view'), batchController.listBatches);
+router.get('/opening-summary', requirePermission('inventory', 'view'), batchController.getOpeningSummary);
+router.post('/opening/import', requirePermission('inventory', 'create'), batchController.importOpeningBatches);
 router.post('/purchase', requirePermission('inventory', 'create'), batchController.createPurchaseBatch);
 router.post('/opening', requirePermission('inventory', 'create'), batchController.createOpeningBatch);
 router.get('/price-changes', requirePermission('dashboard', 'view'), batchController.getPriceChanges);

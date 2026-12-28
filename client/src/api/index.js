@@ -224,6 +224,12 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  getOpeningSummary: () => request('/batches/opening-summary'),
+  importOpeningBatches: (payload) =>
+    request('/batches/opening/import', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   getBatchPriceChanges: (productId = '') =>
     request(`/batches/price-changes${productId ? `?productId=${encodeURIComponent(productId)}` : ''}`),
   getBatchAllocations: (docId) =>

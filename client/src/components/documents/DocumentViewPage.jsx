@@ -29,6 +29,8 @@ export default function DocumentViewPage({
   const [batchEnabled, setBatchEnabled] = useState(false);
   const [isReturnOpen, setIsReturnOpen] = useState(false);
   const [returnQtys, setReturnQtys] = useState({});
+  const [returnIdemKey, setReturnIdemKey] = useState('');
+  const [returnError, setReturnError] = useState(null);
 
   useEffect(() => {
     if (documentId) {
@@ -137,22 +139,39 @@ export default function DocumentViewPage({
       .filter(([, q]) => parseFloat(q) > 0)
       .map(([product_id, qty]) => ({ product_id, qty: parseFloat(qty) }));
     if (itemsToReturn.length === 0) {
-      setError('Enter return quantity for at least one product.');
+      setReturnError('Enter return quantity for at least one product.');
+      return;
+    }
+    for (const rItem of itemsToReturn) {
+      const docItem = (doc.items || []).find((i) => i.product_id === rItem.product_id);
+      const maxQty = parseFloat(docItem?.qty) || 0;
+      if (rItem.qty > maxQty) {
+        setReturnError(`Return qty (${rItem.qty}) exceeds sold qty (${maxQty}) for ${docItem?.product_name || rItem.product_id}.`);
+        return;
+      }
+    }
+    const summaryText = itemsToReturn
+      .map((r) => {
+        const name = (doc.items || []).find((i) => i.product_id === r.product_id)?.product_name || r.product_id;
+        return `${name}: ${r.qty}`;
+      })
+      .join(', ');
+    if (!window.confirm(`Confirm sales return for ${doc.doc_no}?\n\nItems: ${summaryText}\nThis will restore stock and original batch quantities.`)) {
       return;
     }
     setActionLoading(true);
-    setError(null);
+    setReturnError(null);
     try {
       await api.recordSalesReturn({
         doc_id: doc.doc_id,
         items: itemsToReturn,
-        idempotency_key: `ret-${doc.doc_id}-${Date.now()}`,
+        idempotency_key: returnIdemKey || `ret-${doc.doc_id}-${Date.now()}`,
       });
       setIsReturnOpen(false);
       await loadDocumentAndSettings();
       if (onDocUpdated) onDocUpdated();
     } catch (err) {
-      setError(err.message || 'Failed to record sales return.');
+      setReturnError(err.message || 'Failed to record sales return.');
     } finally {
       setActionLoading(false);
     }
@@ -327,6 +346,8 @@ export default function DocumentViewPage({
                   if (item.product_id) init[item.product_id] = '';
                 }
                 setReturnQtys(init);
+                setReturnError(null);
+                setReturnIdemKey(`ret-${doc.doc_id}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
                 setIsReturnOpen(true);
               }}
               disabled={actionLoading}
@@ -869,8 +890,13 @@ export default function DocumentViewPage({
       )}
 
       {batchEnabled && (
-        <Modal isOpen={isReturnOpen} onClose={() => setIsReturnOpen(false)} title={`Sales Return — ${doc.doc_no}`}>
+        <Modal isOpen={isReturnOpen} onClose={() => !actionLoading && setIsReturnOpen(false)} title={`Sales Return — ${doc.doc_no}`}>
           <form onSubmit={handleSubmitSalesReturn} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+            {returnError && (
+              <div className="banner banner-warning" style={{ margin: 0 }}>
+                <AlertCircle size={16} /> <span>{returnError}</span>
+              </div>
+            )}
             {(doc.items || []).filter((i) => i.product_id).map((item, idx) => (
               <div key={item.id || idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
                 <div style={{ fontSize: '0.875rem' }}>
@@ -884,13 +910,14 @@ export default function DocumentViewPage({
                   placeholder="0"
                   className="form-input"
                   style={{ width: '100px' }}
+                  disabled={actionLoading}
                   value={returnQtys[item.product_id] ?? ''}
                   onChange={(e) => setReturnQtys({ ...returnQtys, [item.product_id]: e.target.value })}
                 />
               </div>
             ))}
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '0.5rem' }}>
-              <button type="button" className="btn btn-secondary" onClick={() => setIsReturnOpen(false)}>Cancel</button>
+              <button type="button" className="btn btn-secondary" onClick={() => setIsReturnOpen(false)} disabled={actionLoading}>Cancel</button>
               <button type="submit" className="btn btn-primary" disabled={actionLoading}>
                 {actionLoading ? 'Processing...' : 'Confirm Return'}
               </button>

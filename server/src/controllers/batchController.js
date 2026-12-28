@@ -8,10 +8,25 @@
 const batchService = require('../services/batchService');
 const profitReportService = require('../services/profitReportService');
 
+function canViewFinancials(req) {
+  if (req.isGuest) return true;
+  const perms = req.permissions;
+  if (!perms) return false;
+  if (perms['*'] && perms['*'].includes('*')) return true;
+  const dash = perms.dashboard;
+  return Array.isArray(dash) && dash.includes('view') && dash.includes('view_financials');
+}
+
 async function getStatus(req, res, next) {
   try {
     const status = await batchService.getBatchStatus();
-    res.json({ success: true, data: status });
+    res.json({
+      success: true,
+      data: {
+        ...status,
+        can_view_financials: canViewFinancials(req),
+      },
+    });
   } catch (err) { next(err); }
 }
 
@@ -35,8 +50,27 @@ async function listBatches(req, res, next) {
     const batches = await batchService.listBatches({
       product_id: productId || null,
       include_empty: includeEmpty === 'true' || includeEmpty === '1',
+      canViewFinancials: canViewFinancials(req),
     });
     res.json({ success: true, data: batches });
+  } catch (err) { next(err); }
+}
+
+async function getOpeningSummary(req, res, next) {
+  try {
+    const summary = await batchService.getOpeningSummary();
+    res.json({ success: true, data: summary });
+  } catch (err) { next(err); }
+}
+
+async function importOpeningBatches(req, res, next) {
+  try {
+    const idempotencyKey = req.headers['idempotency-key'] || req.body?.idempotency_key;
+    const result = await batchService.importOpeningBatches({
+      rows: req.body?.rows,
+      ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}),
+    });
+    res.status(201).json({ success: true, data: result });
   } catch (err) { next(err); }
 }
 
@@ -65,7 +99,10 @@ async function createOpeningBatch(req, res, next) {
 async function getPriceChanges(req, res, next) {
   try {
     const { productId } = req.query;
-    const changes = await batchService.getPriceChanges({ product_id: productId || null });
+    const changes = await batchService.getPriceChanges({
+      product_id: productId || null,
+      canViewFinancials: canViewFinancials(req),
+    });
     res.json({ success: true, data: changes });
   } catch (err) { next(err); }
 }
@@ -112,7 +149,9 @@ async function reconcileBatches(req, res, next) {
 
 async function getDashboardReport(req, res, next) {
   try {
-    const report = await profitReportService.getBatchDashboardReport();
+    const report = await profitReportService.getBatchDashboardReport({
+      canViewFinancials: canViewFinancials(req),
+    });
     res.json({ success: true, data: report });
   } catch (err) { next(err); }
 }
@@ -136,6 +175,8 @@ module.exports = {
   listSuppliers,
   createSupplier,
   listBatches,
+  getOpeningSummary,
+  importOpeningBatches,
   createPurchaseBatch,
   createOpeningBatch,
   getPriceChanges,

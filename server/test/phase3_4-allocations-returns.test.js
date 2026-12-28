@@ -63,7 +63,7 @@ async function run() {
           gst_rate: '18',
         });
 
-        // Sell 7 units at ₹140 incl. GST (18% tax -> tax = 140*0.18 = 25.20 -> excl = 114.80)
+        // Sell 7 units at ₹140 incl. GST (18% tax -> taxable = 980 / 1.18 = 830.5085 -> per unit excl = 118.6441)
         const allocs = await batchService.allocateSaleBatches({
           doc_id: 'DOC-1',
           doc_item_id: 'ITEM-1',
@@ -78,13 +78,13 @@ async function run() {
         assert.strictEqual(allocs[0].batch_id, b1.id);
         assert.strictEqual(allocs[0].qty, '4.000');
         assert.strictEqual(allocs[0].unit_cost, '80.0000');
-        assert.strictEqual(allocs[0].selling_price_excl_gst, '114.8000');
-        assert.strictEqual(allocs[0].gross_profit, decimal.mul(decimal.sub('114.8000', '80.0000', 4), '4', 4)); // 139.2000
+        assert.strictEqual(allocs[0].selling_price_excl_gst, '118.6441');
+        assert.strictEqual(allocs[0].gross_profit, decimal.mul(decimal.sub('118.6441', '80.0000', 4), '4', 4));
 
         assert.strictEqual(allocs[1].batch_id, b2.id);
         assert.strictEqual(allocs[1].qty, '3.000');
         assert.strictEqual(allocs[1].unit_cost, '95.0000');
-        assert.strictEqual(allocs[1].gross_profit, decimal.mul(decimal.sub('114.8000', '95.0000', 4), '3', 4)); // 59.4000
+        assert.strictEqual(allocs[1].gross_profit, decimal.mul(decimal.sub('118.6441', '95.0000', 4), '3', 4));
 
         const prod = db.prepare("SELECT stock_qty FROM products WHERE product_id = 'P-FIFO'").get();
         assert.strictEqual(prod.stock_qty, 3);
@@ -341,6 +341,102 @@ async function run() {
 
         const reconAlloc = db.prepare("SELECT * FROM batch_allocations WHERE allocation_type = 'RECONCILE_OFF_FLAG'").get();
         assert.strictEqual(reconAlloc.gross_profit, '0.0000', 'Must never invent profit for off-flag sales');
+      });
+    } finally {
+      cleanup();
+    }
+  });
+
+  await test('Manual batch override cannot exceed that batch remaining qty even when other batches exist', async () => {
+    const { db, cleanup } = createTempOrgDb('phase3_manual_cap');
+    try {
+      db.prepare("INSERT INTO settings (key, value) VALUES ('batch_costing_enabled', 'true')").run();
+      db.prepare("INSERT INTO products (product_id, name, price, stock_qty, gst_rate) VALUES ('P-CAP', 'Cap', 10000, 0, 18)").run();
+
+      await sqlite.withDb(db, async () => {
+        const b1 = await batchService.createPurchaseBatch({
+          product_id: 'P-CAP',
+          batch_no: 'CAP-1',
+          purchase_date: '2026-12-01',
+          received_qty: '3',
+          unit_cost: '50.00',
+          mrp: '100.00',
+          gst_rate: '18',
+        });
+        await batchService.createPurchaseBatch({
+          product_id: 'P-CAP',
+          batch_no: 'CAP-2',
+          purchase_date: '2026-12-05',
+          received_qty: '10',
+          unit_cost: '55.00',
+          mrp: '100.00',
+          gst_rate: '18',
+        });
+
+        await assert.rejects(
+          () =>
+            batchService.allocateSaleBatches({
+              doc_id: 'DOC-CAP',
+              product_id: 'P-CAP',
+              qty: '4',
+              line_total: '400.00',
+              gst_rate: '18',
+              preferred_batch_id: b1.id,
+            }),
+          /Insufficient batch stock/i
+        );
+      });
+    } finally {
+      cleanup();
+    }
+  });
+
+  await test('Opening summary tracks system/batched/unbatched and Excel import validates + enforces idempotency', async () => {
+    const { db, cleanup } = createTempOrgDb('phase2_opening_import');
+    try {
+      db.prepare("INSERT INTO settings (key, value) VALUES ('batch_costing_enabled', 'true')").run();
+      db.prepare("INSERT INTO products (product_id, name, price, stock_qty, gst_rate) VALUES ('P-OPN', 'Oil', 12000, 10, 5)").run();
+
+      await sqlite.withDb(db, async () => {
+        const summaryBefore = await batchService.getOpeningSummary();
+        assert.strictEqual(summaryBefore[0].system_qty, '10.000');
+        assert.strictEqual(summaryBefore[0].batched_qty, '0.000');
+        assert.strictEqual(summaryBefore[0].unbatched_qty, '10.000');
+
+        // Reject batch exceeding unbatched stock without creating partial rows
+        await assert.rejects(
+          () =>
+            batchService.importOpeningBatches({
+              rows: [
+                { product_id: 'P-OPN', qty: '6', unit_cost: '80', mrp: '120', gst_rate: '5' },
+                { product_id: 'P-OPN', qty: '5', unit_cost: '82', mrp: '120', gst_rate: '5' },
+              ],
+            }),
+          /exceeds available unbatched stock/i
+        );
+
+        const res = await batchService.importOpeningBatches({
+          rows: [
+            { product_id: 'P-OPN', batch_no: 'OP-A', qty: '4', unit_cost: '80', mrp: '120', gst_rate: '5' },
+            { product_id: 'P-OPN', batch_no: 'OP-B', qty: '6', unit_cost: '82', mrp: '120', gst_rate: '5' },
+          ],
+          idempotency_key: 'imp-1',
+        });
+        assert.strictEqual(res.imported_count, 2);
+
+        // Retry with same key does not fail or duplicate
+        const retry = await batchService.importOpeningBatches({
+          rows: [
+            { product_id: 'P-OPN', batch_no: 'OP-A', qty: '4', unit_cost: '80', mrp: '120', gst_rate: '5' },
+          ],
+          idempotency_key: 'imp-1',
+        });
+        assert.strictEqual(retry.imported_count, 2);
+
+        const summaryAfter = await batchService.getOpeningSummary();
+        assert.strictEqual(summaryAfter[0].system_qty, '10.000');
+        assert.strictEqual(summaryAfter[0].batched_qty, '10.000');
+        assert.strictEqual(summaryAfter[0].unbatched_qty, '0.000');
       });
     } finally {
       cleanup();

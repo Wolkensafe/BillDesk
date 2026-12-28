@@ -78,6 +78,7 @@ export default function DocumentCreateModal({
   const [error, setError] = useState(null);
   const formId = useId();
   const formTopRef = useRef(null);
+  const docIdemKeyRef = useRef(`doc-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
 
   function showError(message) {
     setError(message);
@@ -135,6 +136,7 @@ export default function DocumentCreateModal({
 
   useEffect(() => {
     if (isOpen) {
+      docIdemKeyRef.current = `doc-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       fetchInitialData();
       setError(null);
       setBulkDiscountPct('');
@@ -402,14 +404,15 @@ export default function DocumentCreateModal({
     Math.round(items.reduce((sum, item) => sum + (parseFloat(item.line_total) || 0), 0) * 100) / 100
   );
 
-  // Reverse GST calculation: Net selling price includes GST.
-  // Tax = Net Selling Price * (GST / 100)
-  // Base Price = Net Selling Price - Tax
+  // GST Calculation: inclusive back-out when batch costing is ON for INVOICE/MEMO; legacy math when OFF or ESTIMATE
+  const isInclusiveGst = batchEnabled && (docType === 'INVOICE' || docType === 'MEMO');
   let totalCalculatedTax = 0;
   items.forEach((item) => {
     const itemTotal = parseFloat(item.line_total) || 0;
     const itemRate = parseFloat(item.gst_rate) || 0;
-    const itemTax = itemTotal * (itemRate / 100);
+    const itemTax = isInclusiveGst
+      ? itemTotal - itemTotal / (1 + itemRate / 100)
+      : itemTotal * (itemRate / 100);
     totalCalculatedTax += itemTax;
   });
 
@@ -472,6 +475,44 @@ export default function DocumentCreateModal({
         showError(`Discount for "${item.product_name || 'item'}" must be between 0% and 100%.`);
         return;
       }
+      if (batchEnabled && (docType === 'INVOICE' || docType === 'MEMO')) {
+        const lineQty = parseFloat(item.qty) || 0;
+        const lineNet = parseFloat(item.line_total) || 0;
+        const effUnitPrice = lineQty > 0 ? lineNet / lineQty : (parseFloat(item.unit_price) || 0) * (1 - disc / 100);
+        if (item.batch_id) {
+          const selBatch = activeBatches.find((b) => b.id === item.batch_id);
+          if (!selBatch) {
+            showError(`Selected batch for "${item.product_name}" is no longer available.`);
+            return;
+          }
+          const manualTotalForBatch = validItems
+            .filter((vi) => vi.batch_id === item.batch_id)
+            .reduce((s, vi) => s + (parseFloat(vi.qty) || 0), 0);
+          if (manualTotalForBatch > (parseFloat(selBatch.remaining_qty) || 0)) {
+            showError(
+              `Manual batch "${selBatch.batch_no}" only has ${selBatch.remaining_qty} remaining for "${item.product_name}" (requested ${manualTotalForBatch}).`
+            );
+            return;
+          }
+          if (effUnitPrice > (parseFloat(selBatch.mrp) || 0) + 0.0001) {
+            showError(
+              `Net selling price ₹${effUnitPrice.toFixed(2)} exceeds batch "${selBatch.batch_no}" MRP ₹${parseFloat(selBatch.mrp).toFixed(2)} for "${item.product_name}".`
+            );
+            return;
+          }
+        } else {
+          const prodBatches = activeBatches.filter((b) => b.product_id === item.product_id);
+          if (prodBatches.length > 0) {
+            const maxMrp = Math.max(...prodBatches.map((b) => parseFloat(b.mrp) || 0));
+            if (effUnitPrice > maxMrp + 0.0001) {
+              showError(
+                `Net selling price ₹${effUnitPrice.toFixed(2)} exceeds available batch MRP ₹${maxMrp.toFixed(2)} for "${item.product_name}".`
+              );
+              return;
+            }
+          }
+        }
+      }
     }
 
     const effectiveTerms = termsOption === 'Custom' ? customTerms : termsOption;
@@ -505,13 +546,14 @@ export default function DocumentCreateModal({
           discount_pct: Math.min(100, Math.max(0, parseFloat(i.discount_pct) || 0)),
           ...(batchEnabled && i.batch_id ? { batch_id: i.batch_id } : {}),
         })),
-        ...(batchEnabled ? { idempotency_key: `doc-${Date.now()}-${Math.random().toString(36).slice(2, 8)}` } : {}),
+        ...(batchEnabled && !editingDoc ? { idempotency_key: docIdemKeyRef.current } : {}),
       };
 
       const res = editingDoc?.doc_id
         ? await api.updateDocument(editingDoc.doc_id, payload)
         : await api.createDocument(payload);
 
+      docIdemKeyRef.current = `doc-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       if (onSuccess) onSuccess(res.data);
       onClose();
     } catch (err) {
@@ -874,7 +916,9 @@ export default function DocumentCreateModal({
                 {items.map((item, idx) => {
                   const lineTotal = parseFloat(item.line_total) || 0;
                   const itemGst = parseFloat(item.gst_rate) || 0;
-                  const itemTax = lineTotal * (itemGst / 100);
+                  const itemTax = isInclusiveGst
+                    ? lineTotal - lineTotal / (1 + itemGst / 100)
+                    : lineTotal * (itemGst / 100);
                   const itemBase = Math.round((lineTotal - itemTax) * 100) / 100;
                   const halfRate = (itemGst / 2).toFixed(itemGst % 2 === 0 ? 0 : 1);
                   const itemCgst = isInterState ? 0 : Math.round((itemTax / 2) * 100) / 100;
@@ -937,28 +981,48 @@ export default function DocumentCreateModal({
                         {batchEnabled && (docType === 'INVOICE' || docType === 'MEMO') && item.product_id && (() => {
                           const prodBatches = activeBatches.filter((b) => b.product_id === item.product_id);
                           if (prodBatches.length === 0) return null;
+                          const hasExpiry = prodBatches.some((b) => Boolean(b.expiry_date));
+                          const selBatch = item.batch_id ? prodBatches.find((b) => b.id === item.batch_id) : null;
+                          const qtyNum = parseFloat(item.qty) || 0;
+                          const effPrice = qtyNum > 0 ? lineTotal / qtyNum : (parseFloat(item.unit_price) || 0) * (1 - (parseFloat(item.discount_pct) || 0) / 100);
+                          const batchQtyWarn = selBatch && qtyNum > (parseFloat(selBatch.remaining_qty) || 0);
+                          const mrpCeiling = selBatch
+                            ? parseFloat(selBatch.mrp) || 0
+                            : Math.max(...prodBatches.map((b) => parseFloat(b.mrp) || 0));
+                          const batchMrpWarn = effPrice > mrpCeiling + 0.0001;
                           return (
-                            <select
-                              aria-label={`Batch for ${item.product_name}`}
-                              value={item.batch_id || ''}
-                              onChange={(e) => handleItemChange(idx, 'batch_id', e.target.value)}
-                              style={{
-                                marginTop: '4px',
-                                fontSize: '0.72rem',
-                                padding: '2px 4px',
-                                border: '1px solid #cbd5e1',
-                                borderRadius: '4px',
-                                background: '#ffffff',
-                                maxWidth: '100%',
-                              }}
-                            >
-                              <option value="">Auto (FEFO/FIFO)</option>
-                              {prodBatches.map((b) => (
-                                <option key={b.id} value={b.id}>
-                                  {b.batch_no} · MRP ₹{b.mrp} · Rem {b.remaining_qty}{b.expiry_date ? ` · Exp ${b.expiry_date}` : ''}
-                                </option>
-                              ))}
-                            </select>
+                            <div style={{ marginTop: '4px' }}>
+                              <select
+                                aria-label={`Batch for ${item.product_name}`}
+                                value={item.batch_id || ''}
+                                onChange={(e) => handleItemChange(idx, 'batch_id', e.target.value)}
+                                style={{
+                                  fontSize: '0.72rem',
+                                  padding: '2px 4px',
+                                  border: `1px solid ${batchQtyWarn || batchMrpWarn ? 'var(--color-danger)' : '#cbd5e1'}`,
+                                  borderRadius: '4px',
+                                  background: '#ffffff',
+                                  maxWidth: '100%',
+                                }}
+                              >
+                                <option value="">{hasExpiry ? 'Auto (FEFO)' : 'Auto (FIFO)'}</option>
+                                {prodBatches.map((b) => (
+                                  <option key={b.id} value={b.id}>
+                                    {b.batch_no} · MRP ₹{b.mrp} · Rem {b.remaining_qty}{b.expiry_date ? ` · Exp ${b.expiry_date}` : ''}
+                                  </option>
+                                ))}
+                              </select>
+                              {batchQtyWarn && (
+                                <div style={{ fontSize: '0.68rem', color: 'var(--color-danger)', marginTop: '2px' }}>
+                                  Exceeds manual batch remaining ({selBatch.remaining_qty})
+                                </div>
+                              )}
+                              {batchMrpWarn && (
+                                <div style={{ fontSize: '0.68rem', color: 'var(--color-danger)', marginTop: '2px' }}>
+                                  Selling price exceeds MRP ₹{mrpCeiling.toFixed(2)}
+                                </div>
+                              )}
+                            </div>
                           );
                         })()}
                       </div>

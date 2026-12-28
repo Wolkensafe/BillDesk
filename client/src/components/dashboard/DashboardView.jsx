@@ -299,7 +299,7 @@ export default function DashboardView({
         </div>
       </div>
 
-      {batchEnabled && <BatchDashboardSection />}
+      {batchEnabled && <BatchDashboardSection canViewFinancials={canViewFinancials} />}
     </div>
   );
 }
