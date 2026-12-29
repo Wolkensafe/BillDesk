@@ -821,9 +821,8 @@ function computeLinePrices(item) {
       : decimal.mul(decimal.round4(item.unit_price || '0'), qty, 4);
 
   const sellingPriceInclGst = decimal.div(netLineTotal, qty, 2);
-  // Inclusive GST extraction: taxable = discounted_price / (1 + GST_rate / 100); GST = price - taxable
-  const gstMultiplier = decimal.add('1', decimal.div(gstRate, '100', 6), 6);
-  const taxableTotal = decimal.div(netLineTotal, gstMultiplier, 4);
+  // Inclusive GST extraction: Base = (Selling Price * 100) / (100 + Tax slab); GST = Selling Price - Base
+  const taxableTotal = decimal.div(decimal.mul(netLineTotal, '100', 4), decimal.add('100', gstRate, 4), 4);
   const sellingPriceExclGst = decimal.div(taxableTotal, qty, 4);
 
   return {

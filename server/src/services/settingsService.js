@@ -4,7 +4,7 @@ const DEFAULT_SETTINGS = {
   org_name: '',
   org_address: '',
   org_gstin: '',
-  org_state: 'Delhi',
+  org_state: '',
   org_phone: '',
   org_email: '',
   bank_account_holder: '',

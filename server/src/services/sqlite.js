@@ -17,13 +17,14 @@ const path = require('path');
 const fs = require('fs');
 const Database = require('better-sqlite3');
 const { getOrgDb, getDbDir, configureDb } = require('../db/connection');
+const { migrateOrgDb } = require('../db/migrate');
 const { rupeesToPaise, paiseToRupees, isMoneyColumn } = require('../utils/money');
 
 const tenantStorage = new AsyncLocalStorage();
 
 const TAB_SCHEMAS = {
   settings: ['key', 'value'],
-  products: ['product_id', 'name', 'unit', 'price', 'stock_qty', 'min_stock', 'description', 'hsn_code', 'gst_rate'],
+  products: ['product_id', 'name', 'unit', 'price', 'stock_qty', 'min_stock', 'description', 'hsn_code', 'gst_rate', 'discount_pct'],
   customers: ['customer_id', 'name', 'phone', 'email', 'address', 'gstin', 'billing_address', 'shipping_address', 'state'],
   documents: [
     'doc_id',
@@ -116,8 +117,12 @@ function getGuestDb() {
     seedDemoDb(demoDbPath);
   }
 
-  guestDbInstance = new Database(demoDbPath, { readonly: true });
+  const isReadOnly = process.env.NODE_ENV === 'production' || process.env.GUEST_DB_READONLY === 'true';
+  guestDbInstance = new Database(demoDbPath, isReadOnly ? { readonly: true } : {});
   configureDb(guestDbInstance);
+  if (!isReadOnly) {
+    migrateOrgDb(guestDbInstance);
+  }
   return guestDbInstance;
 }
 
@@ -125,7 +130,18 @@ function resolveDb(overrideDb) {
   if (overrideDb) return overrideDb;
   const store = tenantStorage.getStore();
   if (store && store.db) return store.db;
-  if (store && store.isGuest) return getGuestDb();
+  if (store && store.isGuest) {
+    if (
+      process.env.NODE_ENV !== 'production' &&
+      store.orgId &&
+      store.orgId !== 'default' &&
+      store.orgId !== 'guest' &&
+      /^[A-Za-z0-9_-]+$/.test(store.orgId)
+    ) {
+      return getOrgDb(store.orgId);
+    }
+    return getGuestDb();
+  }
   if (store && store.orgId) return getOrgDb(store.orgId);
   if (process.env.DEFAULT_ORG_ID) return getOrgDb(process.env.DEFAULT_ORG_ID);
   return getGuestDb();
@@ -265,6 +281,41 @@ async function appendRows(tab, objects, options) {
 }
 
 /**
+ * Appends or upserts multiple table batches inside a single SQLite transaction.
+ * @param {Array<{ tab: string, rows: Array<Object> }>} batches Table batches
+ * @param {Object} [options] Optional options with { db }
+ */
+async function appendRowsBatch(batches, options) {
+  if (!Array.isArray(batches) || batches.length === 0) return;
+  const db = resolveDb(options && options.db);
+
+  const batchTx = db.transaction((items) => {
+    for (const { tab, rows } of items) {
+      if (!rows || rows.length === 0) continue;
+      const cleanTab = validateTable(tab);
+      const pk = PRIMARY_KEYS[cleanTab];
+
+      for (const obj of rows) {
+        const dbRow = prepareRowForDb(cleanTab, obj);
+        const cols = Object.keys(dbRow);
+        if (cols.length === 0) continue;
+
+        const placeholders = cols.map(() => '?').join(', ');
+        const updateCols = cols.filter((c) => c !== pk);
+        const sql =
+          pk && updateCols.length > 0
+            ? `INSERT INTO ${cleanTab} (${cols.join(', ')}) VALUES (${placeholders}) ON CONFLICT(${pk}) DO UPDATE SET ${updateCols.map((c) => `${c} = excluded.${c}`).join(', ')}`
+            : `INSERT OR REPLACE INTO ${cleanTab} (${cols.join(', ')}) VALUES (${placeholders})`;
+        const vals = cols.map((c) => dbRow[c]);
+        db.prepare(sql).run(...vals);
+      }
+    }
+  });
+
+  batchTx(batches);
+}
+
+/**
  * Updates a row where keyColumn equals keyValue, or merges updates using primary key.
  * @param {string} tab Table name
  * @param {string|number} arg2 Key column name or rowIndex
@@ -387,6 +438,7 @@ module.exports = {
   getRows,
   appendRow,
   appendRows,
+  appendRowsBatch,
   updateRow,
   deleteRow,
   nextNumber,

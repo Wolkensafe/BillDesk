@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Plus, Search, Eye, ArrowRightCircle, Download, Edit2 } from 'lucide-react';
+import { Plus, Search, Eye, ArrowRightCircle, Download, Edit2, CheckCircle } from 'lucide-react';
 import { api } from '../../api';
 import { formatCurrency } from '../../utils/formatters';
 import BulkExportModal from './BulkExportModal';
@@ -9,6 +9,7 @@ export default function DocumentListView({
   onOpenCreate,
   onViewDoc,
   onEditDoc,
+  onDocUpdated,
   refreshTrigger,
   canDo = () => true,
 }) {
@@ -44,8 +45,27 @@ export default function DocumentListView({
       const res = await api.convertEstimate(docId);
       alert(res.data?.message || 'Converted successfully!');
       loadDocuments();
+      if (onDocUpdated) onDocUpdated();
     } catch (err) {
       alert(`Conversion error: ${err.message}`);
+    }
+  }
+
+  async function handleTogglePaid(item) {
+    if (!item || item.status === 'CANCELLED') return;
+    const nextStatus = String(item.status || '').toUpperCase() === 'PAID' ? 'PENDING' : 'PAID';
+    try {
+      await api.updateDocumentStatus(item.doc_id, nextStatus);
+      setDocuments((prev) =>
+        prev.map((d) =>
+          d.doc_id === item.doc_id
+            ? { ...d, status: nextStatus, balance_due: nextStatus === 'PAID' ? 0 : d.total }
+            : d
+        )
+      );
+      if (onDocUpdated) onDocUpdated();
+    } catch (err) {
+      alert(`Failed to update status: ${err.message}`);
     }
   }
 
@@ -212,6 +232,18 @@ export default function DocumentListView({
                           title={`Edit ${docType === 'MEMO' ? 'Cash Memo' : 'Invoice'}`}
                         >
                           <Edit2 size={14} /> Edit
+                        </button>
+                      )}
+
+                      {docType === 'INVOICE' && item.status !== 'CANCELLED' && canDo('invoices', 'mark_paid') && (
+                        <button
+                          type="button"
+                          className={`btn btn-sm ${String(item.status || '').toUpperCase() === 'PAID' ? 'btn-success' : 'btn-secondary'}`}
+                          onClick={() => handleTogglePaid(item)}
+                          title={String(item.status || '').toUpperCase() === 'PAID' ? 'Paid (click to mark as Pending)' : 'Mark as Paid'}
+                          aria-label={String(item.status || '').toUpperCase() === 'PAID' ? 'Paid' : 'Mark as Paid'}
+                        >
+                          <CheckCircle size={14} />
                         </button>
                       )}
 

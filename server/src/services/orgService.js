@@ -191,7 +191,7 @@ async function signupOrganization({
 }) {
   const cleanUsername = String(username || contactName || '').trim();
   const cleanOrgName = String(orgName || cleanUsername || 'Organization').trim();
-  const cleanOrgState = String(orgState || 'Delhi').trim() || 'Delhi';
+  const cleanOrgState = String(orgState || '').trim();
   const cleanEmail = String(email || '').trim().toLowerCase();
   const cleanPhone = String(phone || '').replace(/[^\d+]/g, '').trim();
   const cleanLogo = String(logo || '').trim();
@@ -580,9 +580,9 @@ async function findByTokenAsync(token) {
 async function getOrgStateFromSettings(orgId) {
   try {
     const settings = await sqlite.runWithTenant({ orgId }, () => settingsService.getSettings());
-    return String(settings?.org_state || 'Delhi').trim() || 'Delhi';
+    return String(settings?.org_state || '').trim();
   } catch (_err) {
-    return 'Delhi';
+    return '';
   }
 }
 
@@ -739,7 +739,13 @@ async function resetPasswordWithToken({ email, newPassword, confirmPassword, res
 
 async function getUserOrganizationsAsync(email) {
   await syncOrgsFromSupabase();
-  return getUserOrganizations(email);
+  const list = getUserOrganizations(email);
+  return Promise.all(
+    list.map(async (item) => ({
+      ...item,
+      orgState: await getOrgStateFromSettings(item.orgId),
+    }))
+  );
 }
 
 module.exports = {

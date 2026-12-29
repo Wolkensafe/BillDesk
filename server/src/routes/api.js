@@ -53,6 +53,7 @@ router.get('/analytics', requirePermission('dashboard', 'view'), dashboardContro
 router.get('/products', requirePermission('inventory', 'view'), productController.getProducts);
 router.get('/products/:id', requirePermission('inventory', 'view'), productController.getProduct);
 router.post('/products', requirePermission('inventory', 'create'), productController.createProduct);
+router.post('/products/bulk', requirePermission('inventory', 'view'), productController.bulkUpsertProducts);
 router.put('/products/:id', requirePermission('inventory', 'edit'), productController.updateProduct);
 router.delete('/products/:id', requirePermission('inventory', 'delete'), productController.deleteProduct);
 router.get('/stock-movements', requirePermission('inventory', 'view_movement_logs'), productController.getStockMovements);

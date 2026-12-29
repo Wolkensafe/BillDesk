@@ -113,6 +113,11 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(updates),
     }),
+  bulkUpsertProducts: (payload) =>
+    request('/products/bulk', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   deleteProduct: (id) =>
     request(`/products/${encodeURIComponent(id)}`, {
       method: 'DELETE',

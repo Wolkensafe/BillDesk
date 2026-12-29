@@ -23,7 +23,7 @@ export default function SettingsView({ onSettingsSaved, onLogoPreviewChange, can
     org_name: '',
     org_address: '',
     org_gstin: '',
-    org_state: 'Delhi',
+    org_state: '',
     org_phone: '',
     org_email: '',
     bank_account_holder: '',
@@ -100,7 +100,7 @@ export default function SettingsView({ onSettingsSaved, onLogoPreviewChange, can
       if (!sanitized.org_email && savedOrg?.email) sanitized.org_email = savedOrg.email;
       if (!sanitized.org_gstin && savedOrg?.gstin) sanitized.org_gstin = savedOrg.gstin;
       if (!sanitized.org_address && savedOrg?.address) sanitized.org_address = savedOrg.address;
-      if ((!sanitized.org_state || sanitized.org_state === 'Delhi') && (savedOrg?.orgState || savedOrgState)) {
+      if (!sanitized.org_state && (savedOrg?.orgState || savedOrgState)) {
         sanitized.org_state = savedOrg?.orgState || savedOrgState;
       }
       if (!sanitized.logo_url && savedOrg?.logo) sanitized.logo_url = savedOrg.logo;
@@ -299,10 +299,11 @@ export default function SettingsView({ onSettingsSaved, onLogoPreviewChange, can
             <select
               name="org_state"
               className="form-input"
-              value={settings.org_state || 'Delhi'}
+              value={settings.org_state || ''}
               onChange={(e) => handleChange('org_state', e.target.value)}
               style={{ cursor: 'pointer' }}
             >
+              <option value="">Select State...</option>
               {INDIAN_STATES.map((st) => (
                 <option key={st} value={st}>
                   {st}

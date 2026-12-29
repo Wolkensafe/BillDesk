@@ -33,6 +33,26 @@ async function getAnalyticsSummary() {
     salesDocs.reduce((sum, doc) => sum + (parseFloat(doc.total) || 0), 0)
   );
 
+  let paidSales = 0;
+  let pendingSales = 0;
+  let paidInvoicesCount = 0;
+  let pendingInvoicesCount = 0;
+  for (const doc of salesDocs) {
+    const type = String(doc.doc_type || '').toUpperCase();
+    const status = String(doc.status || '').toUpperCase();
+    const totalAmt = parseFloat(doc.total) || 0;
+    if (type === 'MEMO' || status === 'PAID') {
+      paidSales += totalAmt;
+      if (type === 'INVOICE') paidInvoicesCount += 1;
+    } else {
+      const pendingAmt = doc.balance_due !== undefined ? parseFloat(doc.balance_due) : totalAmt;
+      pendingSales += pendingAmt;
+      if (type === 'INVOICE') pendingInvoicesCount += 1;
+    }
+  }
+  paidSales = round2(paidSales);
+  pendingSales = round2(pendingSales);
+
   // Aggregate quantity sold and revenue per product
   const soldByProduct = new Map();
   let totalUnitsSold = 0;
@@ -67,6 +87,7 @@ async function getAnalyticsSummary() {
     return {
       product_id: p.product_id,
       name: p.name,
+      hsn_code: String(p.hsn_code || '').trim(),
       unit: p.unit || 'pcs',
       qty_sold: sold.qty_sold,
       current_stock: currentStock,
@@ -75,6 +96,10 @@ async function getAnalyticsSummary() {
       revenue: sold.revenue,
     };
   });
+
+  const allProductsConsumption = [...productPerf].sort(
+    (a, b) => b.qty_sold - a.qty_sold || a.name.localeCompare(b.name)
+  );
 
   const totalStockUnits = round2(
     products.reduce((sum, p) => sum + Math.max(0, parseFloat(p.stock_qty) || 0), 0)
@@ -156,6 +181,10 @@ async function getAnalyticsSummary() {
 
   return {
     totalSales,
+    paidSales,
+    pendingSales,
+    paidInvoicesCount,
+    pendingInvoicesCount,
     totalUnitsSold,
     totalStockUnits,
     sellThroughPct,
@@ -164,6 +193,7 @@ async function getAnalyticsSummary() {
     yearlyTotal,
     topPerformers,
     leastPerformers,
+    allProductsConsumption,
     trends: {
       week: weekly,
       month: monthly,

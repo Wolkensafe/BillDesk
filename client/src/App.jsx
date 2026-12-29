@@ -460,7 +460,10 @@ export default function App() {
               )}
 
               {activeTab === 'analytics' && canView('dashboard') && (
-                <AnalyticsView refreshTrigger={refreshTrigger} />
+                <AnalyticsView
+                  refreshTrigger={refreshTrigger}
+                  canViewFinancials={canDo('dashboard', 'view_financials')}
+                />
               )}
 
               {activeTab === 'invoices' && canView('invoices') && (
@@ -469,6 +472,7 @@ export default function App() {
                   onOpenCreate={handleOpenCreate}
                   onViewDoc={handleViewDoc}
                   onEditDoc={handleOpenEditDoc}
+                  onDocUpdated={handleTriggerRefresh}
                   refreshTrigger={refreshTrigger}
                   canDo={canDo}
                 />
@@ -479,6 +483,7 @@ export default function App() {
                   docType="ESTIMATE"
                   onOpenCreate={handleOpenCreate}
                   onViewDoc={handleViewDoc}
+                  onDocUpdated={handleTriggerRefresh}
                   refreshTrigger={refreshTrigger}
                   canDo={canDo}
                 />
@@ -490,6 +495,7 @@ export default function App() {
                   onOpenCreate={handleOpenCreate}
                   onViewDoc={handleViewDoc}
                   onEditDoc={handleOpenEditDoc}
+                  onDocUpdated={handleTriggerRefresh}
                   refreshTrigger={refreshTrigger}
                   canDo={canDo}
                 />

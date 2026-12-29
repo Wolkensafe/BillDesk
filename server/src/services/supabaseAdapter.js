@@ -9,7 +9,7 @@
 'use strict';
 
 const { createClient } = require('@supabase/supabase-js');
-const { SUPABASE_URL, SUPABASE_SECRET_KEY } = require('../config/supabaseConfig');
+const { SUPABASE_URL, SUPABASE_SECRET_KEY, SUPABASE_PUBLISHABLE_KEY } = require('../config/supabaseConfig');
 const { getCurrentOrgId } = require('./sqlite');
 
 const TENANT_SCOPED_TABLES = new Set([
@@ -41,7 +41,7 @@ function getClient() {
 
 const TAB_SCHEMAS = {
   settings: ['key', 'value'],
-  products: ['product_id', 'name', 'unit', 'price', 'stock_qty', 'min_stock', 'description', 'hsn_code', 'gst_rate'],
+  products: ['product_id', 'name', 'unit', 'price', 'stock_qty', 'min_stock', 'description', 'hsn_code', 'gst_rate', 'discount_pct'],
   customers: ['customer_id', 'name', 'phone', 'email', 'address', 'gstin', 'billing_address', 'shipping_address', 'state'],
   documents: [
     'doc_id',
@@ -126,7 +126,12 @@ const PREFIX_MAP = {
 };
 
 function isConfigured() {
-  return Boolean(SUPABASE_URL && SUPABASE_SECRET_KEY);
+  return Boolean(
+    SUPABASE_URL &&
+    SUPABASE_SECRET_KEY &&
+    !SUPABASE_URL.includes('your-project.supabase.co') &&
+    SUPABASE_SECRET_KEY !== SUPABASE_PUBLISHABLE_KEY
+  );
 }
 
 function cleanRow(obj) {
@@ -180,12 +185,16 @@ async function appendRow(tabName, object) {
 
   const conflictTarget = UPSERT_CONFLICT_MAP[tabName];
   const upsertOpts = conflictTarget ? { onConflict: conflictTarget } : undefined;
-  const { data, error } = await sb.from(tabName).upsert([clean], upsertOpts).select();
+  let { data, error } = await sb.from(tabName).upsert([clean], upsertOpts).select();
+  if (error && String(error.message || '').includes("Could not find the 'discount_pct'") && 'discount_pct' in clean) {
+    const { discount_pct: _omit, ...fallbackClean } = clean;
+    ({ data, error } = await sb.from(tabName).upsert([fallbackClean], upsertOpts).select());
+  }
   if (error) {
     console.error(`[Supabase appendRow Error] table: ${tabName}:`, error.message);
     throw error;
   }
-  return data && data[0] ? { ...data[0], _rowIndex: 2 } : clean;
+  return data && data[0] ? { ...clean, ...data[0], _rowIndex: 2 } : clean;
 }
 
 /**
@@ -205,10 +214,26 @@ async function appendRows(tabName, objects) {
 
   const conflictTarget = UPSERT_CONFLICT_MAP[tabName];
   const upsertOpts = conflictTarget ? { onConflict: conflictTarget } : undefined;
-  const { error } = await sb.from(tabName).upsert(cleaned, upsertOpts);
+  let { error } = await sb.from(tabName).upsert(cleaned, upsertOpts);
+  if (error && String(error.message || '').includes("Could not find the 'discount_pct'") && cleaned.some((r) => 'discount_pct' in r)) {
+    const fallbackCleaned = cleaned.map(({ discount_pct: _omit, ...rest }) => rest);
+    ({ error } = await sb.from(tabName).upsert(fallbackCleaned, upsertOpts));
+  }
   if (error) {
     console.error(`[Supabase appendRows Error] table: ${tabName}:`, error.message);
     throw error;
+  }
+}
+
+/**
+ * Append or upsert multiple table batches.
+ */
+async function appendRowsBatch(batches) {
+  if (!Array.isArray(batches) || batches.length === 0) return;
+  for (const { tab, rows } of batches) {
+    if (rows && rows.length > 0) {
+      await appendRows(tab, rows);
+    }
   }
 }
 
@@ -256,12 +281,20 @@ async function updateRow(tabName, arg2, arg3, arg4) {
   if (TENANT_SCOPED_TABLES.has(tabName)) {
     query = query.eq('org_id', orgId);
   }
-  const { data, error } = await query.select();
+  let { data, error } = await query.select();
+  if (error && String(error.message || '').includes("Could not find the 'discount_pct'") && 'discount_pct' in clean) {
+    const { discount_pct: _omit, ...fallbackClean } = clean;
+    let fallbackQuery = sb.from(tabName).update(fallbackClean).eq(keyCol, keyVal);
+    if (TENANT_SCOPED_TABLES.has(tabName)) {
+      fallbackQuery = fallbackQuery.eq('org_id', orgId);
+    }
+    ({ data, error } = await fallbackQuery.select());
+  }
   if (error) {
     console.error(`[Supabase updateRow Error] table: ${tabName}:`, error.message);
     throw error;
   }
-  return data && data[0] ? data[0] : clean;
+  return data && data[0] ? { ...clean, ...data[0] } : clean;
 }
 
 /**
@@ -331,6 +364,7 @@ module.exports = {
   getRows,
   appendRow,
   appendRows,
+  appendRowsBatch,
   updateRow,
   deleteRow,
   nextNumber,

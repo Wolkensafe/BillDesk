@@ -136,9 +136,10 @@ async function getDocumentById(docId) {
     : subtotal * (doc.discount_pct / 100);
   const total = doc.total || Math.max(0, subtotal - discountAmount);
   
-  // Stored tax amount or calculated from stored tax components
+  // Stored tax amount or calculated via Base = (Selling Price * 100) / (100 + Tax slab)
   const storedTax = (doc.cgst || 0) + (doc.sgst || 0) + (doc.igst || 0);
-  const taxAmount = storedTax > 0 ? storedTax : Math.round(total * (doc.tax_pct / 100) * 100) / 100;
+  const { tax: fallbackTax } = computeBaseAndTax(total, doc.tax_pct);
+  const taxAmount = storedTax > 0 ? storedTax : fallbackTax;
   const taxableAmount = Math.max(0, Math.round((total - taxAmount) * 100) / 100);
 
   return {
@@ -201,7 +202,7 @@ async function createDocument(data) {
     console.warn('Failed to load settings in createDocument:', err.message);
   }
 
-  const effectiveOrgState = (settings.org_state || 'Delhi').trim();
+  const effectiveOrgState = (settings.org_state || '').trim();
   const effectivePlaceOfSupply = (place_of_supply || effectiveOrgState).trim();
 
   // 2. Ensure customer is saved to customers tab
@@ -233,77 +234,27 @@ async function createDocument(data) {
     }
   }
 
-  // 3. Calculate line items and validate (product-wise discounting with legacy doc-level fallback)
-  let subtotal = 0;
-  let totalDiscountAmount = 0;
-  let totalNetTotal = 0;
-  let totalCalculatedTax = 0;
-  let hasItemLevelDiscount = false;
-  const preparedItems = [];
+  // 3. Calculate line items (base = (SellingPrice * 100) / (100 + TaxSlab), discount applied on base, then tax slab)
   const docId = uuidv4();
-  const numDiscountPct = Math.min(100, Math.max(0, parseFloat(discount_pct) || 0));
-
-  for (const item of items) {
-    // Ignore empty trailing rows
-    if (!item || (!item.product_id && !String(item.product_name || '').trim())) {
-      continue;
-    }
-    const qty = parseFloat(item.qty) || 0;
-    const unitPrice = parseFloat(item.unit_price) || 0;
-    if (qty <= 0) {
-      throw new Error(`Quantity for product '${item.product_name || item.product_id}' must be greater than zero.`);
-    }
-
-    const hasExplicitItemDiscount =
-      item.discount_pct !== undefined && item.discount_pct !== null && item.discount_pct !== '';
-    if (hasExplicitItemDiscount) hasItemLevelDiscount = true;
-
-    const itemDiscountPct = hasExplicitItemDiscount
-      ? Math.min(100, Math.max(0, parseFloat(item.discount_pct) || 0))
-      : numDiscountPct;
-
-    // Gross selling price for the line, minus product-wise discount
-    const grossLineTotal = Math.round(qty * unitPrice * 100) / 100;
-    const itemDiscountAmount = Math.round(grossLineTotal * (itemDiscountPct / 100) * 100) / 100;
-    const netLineTotal = Math.max(0, Math.round((grossLineTotal - itemDiscountAmount) * 100) / 100);
-
-    subtotal += grossLineTotal;
-    totalDiscountAmount += itemDiscountAmount;
-    totalNetTotal += netLineTotal;
-
-    const itemGstRate = typeof item.gst_rate === 'number' ? item.gst_rate : (parseFloat(item.gst_rate) || 0);
-    // When batch costing add-on is ON for INVOICE/MEMO: MRP includes GST -> taxable = discounted / (1 + rate), gst = discounted - taxable.
-    // When flag is OFF: preserve exact legacy reverse-GST formula untouched.
-    const itemTax = batchEnabled
-      ? Math.round((netLineTotal - netLineTotal / (1 + itemGstRate / 100)) * 100) / 100
-      : netLineTotal * (itemGstRate / 100);
-    totalCalculatedTax += itemTax;
-
-    preparedItems.push({
-      id: uuidv4(),
-      doc_id: docId,
-      product_id: item.product_id ? String(item.product_id).trim() : '',
-      product_name: item.product_name ? String(item.product_name).trim() : '',
-      qty,
-      unit_price: unitPrice,
-      line_total: netLineTotal,
-      description: item.description ? String(item.description).trim() : '',
-      hsn_code: item.hsn_code ? String(item.hsn_code).trim() : '',
-      gst_rate: itemGstRate,
-      discount_pct: itemDiscountPct,
-      discount_amount: itemDiscountAmount,
-      ...(item.batch_id ? { batch_id: String(item.batch_id).trim() } : {}),
-    });
-  }
+  const {
+    preparedItems,
+    subtotal,
+    discountAmount,
+    total,
+    roundedTaxAmount,
+    hasItemLevelDiscount,
+    docDiscountPct: numDiscountPct,
+  } = calculateDocumentLines(items, discount_pct, docId);
 
   // 4. Calculate final totals & GST breakdown
-  const discountAmount = Math.round(totalDiscountAmount * 100) / 100;
-  const total = Math.round(totalNetTotal * 100) / 100; // Customer pays the net discounted selling price
-  const roundedTaxAmount = Math.round(totalCalculatedTax * 100) / 100;
   const taxableAmount = Math.max(0, Math.round((total - roundedTaxAmount) * 100) / 100); // Base price = Selling price - GST tax
 
   // Determine GST Tax Type: compare settings.org_state with place_of_supply
-  const isInterState = effectiveOrgState.toLowerCase() !== effectivePlaceOfSupply.toLowerCase();
+  const isInterState = Boolean(
+    effectiveOrgState &&
+    effectivePlaceOfSupply &&
+    effectiveOrgState.toLowerCase() !== effectivePlaceOfSupply.toLowerCase()
+  );
   const calculatedTaxType = isInterState ? 'INTER_STATE' : 'INTRA_STATE';
 
   let cgst = 0;
@@ -594,7 +545,41 @@ async function saveDocumentItems(preparedItems) {
   }
 }
 
-function calculateDocumentLines(items, docDiscountPct, docId, { inclusiveVatDivisor = false } = {}) {
+/**
+ * Computes inclusive GST breakdown from net selling price:
+ * Base = (Selling Price * 100) / (100 + Tax slab)
+ */
+function computeBaseAndTax(sellingPrice, taxSlab) {
+  const price = Math.max(0, parseFloat(sellingPrice) || 0);
+  const rate = Math.max(0, parseFloat(taxSlab) || 0);
+  const base = Math.round(((price * 100) / (100 + rate)) * 100) / 100;
+  const tax = Math.round((base * (rate / 100)) * 100) / 100;
+  return { base, tax };
+}
+
+function computeLinePricing(qty, unitPrice, discountPct, taxSlab) {
+  const safeQty = Math.max(0, parseFloat(qty) || 0);
+  const safePrice = Math.max(0, parseFloat(unitPrice) || 0);
+  const grossLineTotal = Math.round(safeQty * safePrice * 100) / 100;
+  const rate = Math.max(0, parseFloat(taxSlab) || 0);
+  const clampedDisc = Math.min(100, Math.max(0, parseFloat(discountPct) || 0));
+
+  const grossBase = Math.round(((grossLineTotal * 100) / (100 + rate)) * 100) / 100;
+  const itemDiscountAmount = clampedDisc > 0 ? Math.round((grossBase * (clampedDisc / 100)) * 100) / 100 : 0;
+  const itemBase = Math.max(0, Math.round((grossBase - itemDiscountAmount) * 100) / 100);
+  const itemTax = Math.round((itemBase * (rate / 100)) * 100) / 100;
+  const netLineTotal = Math.round((itemBase + itemTax) * 100) / 100;
+
+  return {
+    grossLineTotal,
+    itemDiscountAmount,
+    itemBase,
+    itemTax,
+    netLineTotal,
+  };
+}
+
+function calculateDocumentLines(items, docDiscountPct, docId) {
   let subtotal = 0;
   let totalDiscountAmount = 0;
   let totalNetTotal = 0;
@@ -622,18 +607,17 @@ function calculateDocumentLines(items, docDiscountPct, docId, { inclusiveVatDivi
       ? Math.min(100, Math.max(0, parseFloat(item.discount_pct) || 0))
       : numDiscountPct;
 
-    const grossLineTotal = Math.round(qty * unitPrice * 100) / 100;
-    const itemDiscountAmount = Math.round(grossLineTotal * (itemDiscountPct / 100) * 100) / 100;
-    const netLineTotal = Math.max(0, Math.round((grossLineTotal - itemDiscountAmount) * 100) / 100);
+    const itemGstRate = typeof item.gst_rate === 'number' ? item.gst_rate : (parseFloat(item.gst_rate) || 0);
+    const {
+      grossLineTotal,
+      itemDiscountAmount,
+      itemTax,
+      netLineTotal,
+    } = computeLinePricing(qty, unitPrice, itemDiscountPct, itemGstRate);
 
     subtotal += grossLineTotal;
     totalDiscountAmount += itemDiscountAmount;
     totalNetTotal += netLineTotal;
-
-    const itemGstRate = typeof item.gst_rate === 'number' ? item.gst_rate : (parseFloat(item.gst_rate) || 0);
-    const itemTax = inclusiveVatDivisor
-      ? Math.round((netLineTotal - netLineTotal / (1 + itemGstRate / 100)) * 100) / 100
-      : netLineTotal * (itemGstRate / 100);
     totalCalculatedTax += itemTax;
 
     preparedItems.push({
@@ -659,6 +643,7 @@ function calculateDocumentLines(items, docDiscountPct, docId, { inclusiveVatDivi
     discountAmount: Math.round(totalDiscountAmount * 100) / 100,
     total: Math.round(totalNetTotal * 100) / 100,
     roundedTaxAmount: Math.round(totalCalculatedTax * 100) / 100,
+    hasItemLevelDiscount,
     docDiscountPct: hasItemLevelDiscount ? 0 : numDiscountPct,
   };
 }
@@ -695,7 +680,7 @@ async function updateDocument(docId, data) {
   } = data;
 
   const settings = await settingsService.getSettings().catch(() => ({}));
-  const effectiveOrgState = (settings.org_state || 'Delhi').trim();
+  const effectiveOrgState = (settings.org_state || '').trim();
   const effectivePlaceOfSupply = (place_of_supply || effectiveOrgState).trim();
 
   const batchEnabledOnEdit =
@@ -710,7 +695,7 @@ async function updateDocument(docId, data) {
     total,
     roundedTaxAmount,
     docDiscountPct,
-  } = calculateDocumentLines(items, discount_pct, existing.doc_id, { inclusiveVatDivisor: batchEnabledOnEdit });
+  } = calculateDocumentLines(items, discount_pct, existing.doc_id);
 
   if (preparedItems.length === 0) {
     throw new Error('Document must contain at least one item.');
@@ -722,7 +707,11 @@ async function updateDocument(docId, data) {
   }
 
   const taxableAmount = Math.max(0, Math.round((total - roundedTaxAmount) * 100) / 100);
-  const isInterState = effectiveOrgState.toLowerCase() !== effectivePlaceOfSupply.toLowerCase();
+  const isInterState = Boolean(
+    effectiveOrgState &&
+    effectivePlaceOfSupply &&
+    effectiveOrgState.toLowerCase() !== effectivePlaceOfSupply.toLowerCase()
+  );
   const calculatedTaxType = isInterState ? 'INTER_STATE' : 'INTRA_STATE';
 
   let cgst = 0;

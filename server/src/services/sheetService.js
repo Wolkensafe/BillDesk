@@ -17,6 +17,7 @@ module.exports = {
   getRows: (...args) => getActiveAdapter().getRows(...args),
   appendRow: (...args) => getActiveAdapter().appendRow(...args),
   appendRows: (...args) => getActiveAdapter().appendRows(...args),
+  appendRowsBatch: (...args) => getActiveAdapter().appendRowsBatch(...args),
   updateRow: (...args) => getActiveAdapter().updateRow(...args),
   deleteRow: (...args) => getActiveAdapter().deleteRow(...args),
   nextNumber: (...args) => getActiveAdapter().nextNumber(...args),

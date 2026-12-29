@@ -1,17 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import {
-  Printer,
+  Download,
   ArrowLeft,
   ArrowRightCircle,
   CheckCircle,
   AlertCircle,
   XCircle,
   Edit2,
-  RotateCcw,
 } from 'lucide-react';
-import Modal from '../common/Modal';
 import { api } from '../../api';
-import { formatCurrency, numberToWordsINR } from '../../utils/formatters';
+import { formatCurrency, numberToWordsINR, computeBaseAndGst } from '../../utils/formatters';
 
 export default function DocumentViewPage({
   documentId,
@@ -26,11 +24,6 @@ export default function DocumentViewPage({
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
   const [error, setError] = useState(null);
-  const [batchEnabled, setBatchEnabled] = useState(false);
-  const [isReturnOpen, setIsReturnOpen] = useState(false);
-  const [returnQtys, setReturnQtys] = useState({});
-  const [returnIdemKey, setReturnIdemKey] = useState('');
-  const [returnError, setReturnError] = useState(null);
 
   useEffect(() => {
     if (documentId) {
@@ -42,14 +35,12 @@ export default function DocumentViewPage({
     setLoading(true);
     setError(null);
     try {
-      const [docRes, setRes, batchStatusRes] = await Promise.all([
+      const [docRes, setRes] = await Promise.all([
         api.getDocument(documentId),
         api.getSettings(),
-        api.getBatchStatus().catch(() => ({ data: { enabled: false } })),
       ]);
       setDoc(docRes.data);
       setSettings(setRes.data || {});
-      setBatchEnabled(Boolean(batchStatusRes?.data?.enabled));
     } catch (err) {
       setError(err.message || 'Failed to load document');
     } finally {
@@ -86,8 +77,17 @@ export default function DocumentViewPage({
     setActionLoading(true);
     try {
       await api.updateDocumentStatus(doc.doc_id, newStatus);
-      await loadDocumentAndSettings();
+      setDoc((prev) =>
+        prev
+          ? {
+              ...prev,
+              status: newStatus,
+              balance_due: newStatus === 'PAID' ? 0 : prev.total,
+            }
+          : prev
+      );
       if (onDocUpdated) onDocUpdated();
+      await loadDocumentAndSettings();
     } catch (err) {
       alert(`Failed to update status: ${err.message}`);
     } finally {
@@ -130,50 +130,6 @@ export default function DocumentViewPage({
       setTimeout(() => {
         document.title = originalTitle;
       }, 1000);
-    }
-  }
-
-  async function handleSubmitSalesReturn(e) {
-    e.preventDefault();
-    const itemsToReturn = Object.entries(returnQtys)
-      .filter(([, q]) => parseFloat(q) > 0)
-      .map(([product_id, qty]) => ({ product_id, qty: parseFloat(qty) }));
-    if (itemsToReturn.length === 0) {
-      setReturnError('Enter return quantity for at least one product.');
-      return;
-    }
-    for (const rItem of itemsToReturn) {
-      const docItem = (doc.items || []).find((i) => i.product_id === rItem.product_id);
-      const maxQty = parseFloat(docItem?.qty) || 0;
-      if (rItem.qty > maxQty) {
-        setReturnError(`Return qty (${rItem.qty}) exceeds sold qty (${maxQty}) for ${docItem?.product_name || rItem.product_id}.`);
-        return;
-      }
-    }
-    const summaryText = itemsToReturn
-      .map((r) => {
-        const name = (doc.items || []).find((i) => i.product_id === r.product_id)?.product_name || r.product_id;
-        return `${name}: ${r.qty}`;
-      })
-      .join(', ');
-    if (!window.confirm(`Confirm sales return for ${doc.doc_no}?\n\nItems: ${summaryText}\nThis will restore stock and original batch quantities.`)) {
-      return;
-    }
-    setActionLoading(true);
-    setReturnError(null);
-    try {
-      await api.recordSalesReturn({
-        doc_id: doc.doc_id,
-        items: itemsToReturn,
-        idempotency_key: returnIdemKey || `ret-${doc.doc_id}-${Date.now()}`,
-      });
-      setIsReturnOpen(false);
-      await loadDocumentAndSettings();
-      if (onDocUpdated) onDocUpdated();
-    } catch (err) {
-      setReturnError(err.message || 'Failed to record sales return.');
-    } finally {
-      setActionLoading(false);
     }
   }
 
@@ -242,7 +198,7 @@ export default function DocumentViewPage({
     settings?.org_state?.trim() ||
     savedOrg?.orgState?.trim() ||
     localStorage.getItem('billdesk_org_state') ||
-    'Delhi';
+    '';
   const orgPhone = settings?.org_phone?.trim() || savedOrg?.phone?.trim() || '';
   const orgEmail = settings?.org_email?.trim() || savedOrg?.email?.trim() || '';
 
@@ -303,56 +259,39 @@ export default function DocumentViewPage({
           {(isInvoice || isMemo) && doc.status !== 'CANCELLED' && canDo(isMemo ? 'memos' : 'invoices', 'edit') && onEditDoc && (
             <button
               type="button"
-              className="btn btn-secondary"
+              className="btn btn-icon btn-secondary"
               onClick={() => onEditDoc(doc)}
               disabled={actionLoading}
-              title={`Edit ${isMemo ? 'cash memo' : 'invoice'}`}
+              title={`Edit ${isMemo ? 'Cash Memo' : 'Invoice'}`}
+              aria-label={`Edit ${isMemo ? 'Cash Memo' : 'Invoice'}`}
             >
-              <Edit2 size={16} /> Edit {isMemo ? 'Cash Memo' : 'Invoice'}
+              <Edit2 size={16} />
             </button>
           )}
 
           {isInvoice && doc.status !== 'CANCELLED' && canDo('invoices', 'mark_paid') && (
             <button
               type="button"
-              className={`btn ${doc.status === 'PAID' ? 'btn-secondary' : 'btn-success'}`}
+              className={`btn btn-icon ${doc.status === 'PAID' ? 'btn-success' : 'btn-secondary'}`}
               onClick={handleToggleStatus}
               disabled={actionLoading}
+              title={doc.status === 'PAID' ? 'Paid (click to mark as Pending)' : 'Mark as Paid'}
+              aria-label={doc.status === 'PAID' ? 'Paid (click to mark as Pending)' : 'Mark as Paid'}
             >
               <CheckCircle size={16} />
-              {doc.status === 'PAID' ? 'Mark as Pending' : 'Mark as Paid'}
             </button>
           )}
 
           {(isInvoice || isMemo) && doc.status !== 'CANCELLED' && canDo(isMemo ? 'memos' : 'invoices', 'edit') && (
             <button
               type="button"
-              className="btn btn-danger"
+              className="btn btn-icon btn-danger"
               onClick={handleCancelInvoice}
               disabled={actionLoading}
-              title={`Cancel ${isMemo ? 'cash memo' : 'invoice'} and restore stock`}
+              title={`Cancel ${isMemo ? 'Cash Memo' : 'Invoice'}`}
+              aria-label={`Cancel ${isMemo ? 'Cash Memo' : 'Invoice'}`}
             >
-              <XCircle size={16} /> Cancel {isMemo ? 'Cash Memo' : 'Invoice'}
-            </button>
-          )}
-
-          {batchEnabled && (isInvoice || isMemo) && doc.status !== 'CANCELLED' && canDo(isMemo ? 'memos' : 'invoices', 'edit') && (
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={() => {
-                const init = {};
-                for (const item of doc.items || []) {
-                  if (item.product_id) init[item.product_id] = '';
-                }
-                setReturnQtys(init);
-                setReturnError(null);
-                setReturnIdemKey(`ret-${doc.doc_id}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
-                setIsReturnOpen(true);
-              }}
-              disabled={actionLoading}
-            >
-              <RotateCcw size={16} /> Sales Return
+              <XCircle size={16} />
             </button>
           )}
 
@@ -364,12 +303,14 @@ export default function DocumentViewPage({
 
           <button
             type="button"
-            className="btn btn-primary"
+            className="btn btn-icon btn-primary"
             onClick={handlePrint}
             style={{ backgroundColor: brandColor }}
             id="print-invoice-btn"
+            title={isMemo ? 'Print Receipt / PDF' : 'Download PDF'}
+            aria-label={isMemo ? 'Print Receipt / PDF' : 'Download PDF'}
           >
-            <Printer size={16} /> {isMemo ? 'Print Receipt / PDF' : 'Download PDF / Print'}
+            <Download size={16} />
           </button>
         </div>
       </div>
@@ -446,6 +387,10 @@ export default function DocumentViewPage({
               }, 0) * 100
             ) / 100;
             const totalBeforeDiscount = grossTotal > 0 ? grossTotal : Math.round(((Number(doc.total) || 0) + memoDiscount) * 100) / 100;
+            const totalSaving =
+              grossTotal > 0 && (memoDiscount > 0 || grossTotal > Number(doc.total || 0))
+                ? Math.max(0, Math.round((grossTotal - (Number(doc.total) || 0)) * 100) / 100)
+                : memoDiscount;
             return (
               <div className="thermal-totals">
                 <div className="thermal-total-row">
@@ -454,7 +399,7 @@ export default function DocumentViewPage({
                 </div>
                 <div className="thermal-total-row">
                   <span>Total Saving</span>
-                  <span>{memoDiscount > 0 ? `-${formatCurrency(memoDiscount)}` : formatCurrency(0)}</span>
+                  <span>{totalSaving > 0 ? `-${formatCurrency(totalSaving)}` : formatCurrency(0)}</span>
                 </div>
                 <div className="thermal-divider" />
                 <div className="thermal-total-row thermal-grand-total">
@@ -482,8 +427,13 @@ export default function DocumentViewPage({
                 ? Number(item.line_total)
                 : (item.qty * item.unit_price) || 0;
             const gstRate = item.gst_rate !== undefined ? parseFloat(item.gst_rate) || 0 : (doc.tax_pct || 0);
-            const itemTax = Math.round(lineTotal * (gstRate / 100) * 100) / 100;
-            const itemBase = Math.round((lineTotal - itemTax) * 100) / 100;
+            const {
+              base: itemBase,
+              tax: itemTax,
+              cgst: itemCgst,
+              sgst: itemSgst,
+              igst: itemIgst,
+            } = computeBaseAndGst(lineTotal, gstRate, isInterState);
             const hsnKey = `${item.hsn_code || '—'}::${gstRate}`;
             const prev = hsnMap.get(hsnKey) || {
               hsn: item.hsn_code || '—',
@@ -494,9 +444,6 @@ export default function DocumentViewPage({
               igst: 0,
               totalTax: 0,
             };
-            const itemCgst = isInterState ? 0 : Math.round((itemTax / 2) * 100) / 100;
-            const itemSgst = isInterState ? 0 : Math.round((itemTax - itemCgst) * 100) / 100;
-            const itemIgst = isInterState ? itemTax : 0;
             prev.taxable = Math.round((prev.taxable + itemBase) * 100) / 100;
             prev.cgst = Math.round((prev.cgst + itemCgst) * 100) / 100;
             prev.sgst = Math.round((prev.sgst + itemSgst) * 100) / 100;
@@ -543,7 +490,7 @@ export default function DocumentViewPage({
                         <div className="tally-party-name">{orgName}</div>
                         {orgAddress && <div className="tally-line">{orgAddress}</div>}
                         {orgGstin && <div className="tally-line">GSTIN/UIN : {orgGstin}</div>}
-                        <div className="tally-line">State Name : {orgState}</div>
+                        {orgState && <div className="tally-line">State Name : {orgState}</div>}
                         {orgPhone && <div className="tally-line">Contact : {orgPhone}</div>}
                         {orgEmail && <div className="tally-line">E-Mail : {orgEmail}</div>}
                       </div>
@@ -625,8 +572,7 @@ export default function DocumentViewPage({
                               ? Number(item.line_total)
                               : (qty * item.unit_price) || 0;
                           const itemGst = item.gst_rate !== undefined ? parseFloat(item.gst_rate) || 0 : (doc.tax_pct || 0);
-                          const itemTax = Math.round(lineTotal * (itemGst / 100) * 100) / 100;
-                          const itemBase = Math.round((lineTotal - itemTax) * 100) / 100;
+                          const { base: itemBase } = computeBaseAndGst(lineTotal, itemGst, isInterState);
                           const rateExclTax = qty > 0 ? itemBase / qty : 0;
                           const rateInclTax = qty > 0 ? lineTotal / qty : 0;
 
@@ -887,43 +833,6 @@ export default function DocumentViewPage({
             </div>
           );
         })()
-      )}
-
-      {batchEnabled && (
-        <Modal isOpen={isReturnOpen} onClose={() => !actionLoading && setIsReturnOpen(false)} title={`Sales Return — ${doc.doc_no}`}>
-          <form onSubmit={handleSubmitSalesReturn} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
-            {returnError && (
-              <div className="banner banner-warning" style={{ margin: 0 }}>
-                <AlertCircle size={16} /> <span>{returnError}</span>
-              </div>
-            )}
-            {(doc.items || []).filter((i) => i.product_id).map((item, idx) => (
-              <div key={item.id || idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
-                <div style={{ fontSize: '0.875rem' }}>
-                  <strong>{item.product_name}</strong> <span style={{ color: 'var(--text-muted)' }}>(Sold: {item.qty})</span>
-                </div>
-                <input
-                  type="number"
-                  min="0"
-                  max={item.qty}
-                  step="0.001"
-                  placeholder="0"
-                  className="form-input"
-                  style={{ width: '100px' }}
-                  disabled={actionLoading}
-                  value={returnQtys[item.product_id] ?? ''}
-                  onChange={(e) => setReturnQtys({ ...returnQtys, [item.product_id]: e.target.value })}
-                />
-              </div>
-            ))}
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '0.5rem' }}>
-              <button type="button" className="btn btn-secondary" onClick={() => setIsReturnOpen(false)} disabled={actionLoading}>Cancel</button>
-              <button type="submit" className="btn btn-primary" disabled={actionLoading}>
-                {actionLoading ? 'Processing...' : 'Confirm Return'}
-              </button>
-            </div>
-          </form>
-        </Modal>
       )}
     </div>
   );

@@ -3,7 +3,7 @@ import { Trash2, AlertCircle } from 'lucide-react';
 import Modal from '../common/Modal';
 import Autocomplete from '../common/Autocomplete';
 import { api } from '../../api';
-import { formatCurrency } from '../../utils/formatters';
+import { formatCurrency, computeLineWithBaseDiscount } from '../../utils/formatters';
 import { INDIAN_STATES } from '../../utils/indianStates';
 
 function getTodayString() {
@@ -34,7 +34,7 @@ export default function DocumentCreateModal({
         if (parsed?.orgState) return parsed.orgState;
       }
     } catch (_e) {}
-    return 'Delhi';
+    return '';
   })();
 
   const defaultShopName = (() => {
@@ -253,12 +253,9 @@ export default function DocumentCreateModal({
     return Boolean(item && (item.product_id || String(item.product_name || '').trim()));
   }
 
-  function computeItemAmounts(qty, unitPrice, discPct) {
-    const gross = Math.round((parseFloat(qty) || 0) * (parseFloat(unitPrice) || 0) * 100) / 100;
-    const clampedPct = Math.min(100, Math.max(0, parseFloat(discPct) || 0));
-    const discAmt = Math.round(gross * (clampedPct / 100) * 100) / 100;
-    const net = Math.max(0, Math.round((gross - discAmt) * 100) / 100);
-    return { discount_amount: discAmt, line_total: net };
+  function computeItemAmounts(qty, unitPrice, discPct, gstRate = 18) {
+    const { discount_amount, line_total } = computeLineWithBaseDiscount(qty, unitPrice, discPct, gstRate);
+    return { discount_amount, line_total };
   }
 
   function addProductToInvoice(selectedProduct) {
@@ -281,7 +278,8 @@ export default function DocumentCreateModal({
         const newQty = (parseFloat(existing.qty) || 0) + 1;
         const price = parseFloat(existing.unit_price) || 0;
         const discPct = parseFloat(existing.discount_pct) || 0;
-        const { discount_amount, line_total } = computeItemAmounts(newQty, price, discPct);
+        const gst = parseFloat(existing.gst_rate) || 0;
+        const { discount_amount, line_total } = computeItemAmounts(newQty, price, discPct, gst);
         next[existingIndex] = {
           ...existing,
           qty: newQty,
@@ -299,7 +297,7 @@ export default function DocumentCreateModal({
         selectedProduct.discount_pct !== undefined
           ? Math.min(100, Math.max(0, parseFloat(selectedProduct.discount_pct) || 0))
           : 0;
-      const { discount_amount, line_total } = computeItemAmounts(qty, price, discPct);
+      const { discount_amount, line_total } = computeItemAmounts(qty, price, discPct, gst);
 
       return [
         ...prevItems,
@@ -344,11 +342,12 @@ export default function DocumentCreateModal({
     const updated = [...items];
     const item = { ...updated[index], [field]: value };
 
-    if (field === 'qty' || field === 'unit_price' || field === 'discount_pct') {
+    if (field === 'qty' || field === 'unit_price' || field === 'discount_pct' || field === 'gst_rate') {
       const qty = field === 'qty' ? value : item.qty;
       const price = field === 'unit_price' ? value : item.unit_price;
       const discPct = field === 'discount_pct' ? value : item.discount_pct;
-      const amounts = computeItemAmounts(qty, price, discPct);
+      const gst = field === 'gst_rate' ? value : (item.gst_rate ?? 18);
+      const amounts = computeItemAmounts(qty, price, discPct, gst);
       item.discount_amount = amounts.discount_amount;
       item.line_total = amounts.line_total;
     }
@@ -370,7 +369,7 @@ export default function DocumentCreateModal({
     setItems(
       items.map((item) => {
         if (!item.selected || !isRowPopulated(item)) return item;
-        const { discount_amount, line_total } = computeItemAmounts(item.qty, item.unit_price, pct);
+        const { discount_amount, line_total } = computeItemAmounts(item.qty, item.unit_price, pct, item.gst_rate ?? 18);
         return {
           ...item,
           discount_pct: pct,
@@ -386,10 +385,10 @@ export default function DocumentCreateModal({
   }
 
   // --- GST and Financial Calculations ---
-  const resolvedOrgState = (settings?.org_state || defaultOrgState || 'Delhi').trim();
+  const resolvedOrgState = (settings?.org_state || defaultOrgState || '').trim();
   const orgState = resolvedOrgState.toLowerCase();
-  const supplyState = (placeOfSupply || 'Delhi').trim().toLowerCase();
-  const isInterState = orgState !== supplyState;
+  const supplyState = (placeOfSupply || resolvedOrgState || '').trim().toLowerCase();
+  const isInterState = Boolean(orgState && supplyState && orgState !== supplyState);
   const effectiveTaxType = isInterState ? 'INTER_STATE' : 'INTRA_STATE';
 
   const populatedItems = items.filter(isRowPopulated);
@@ -404,20 +403,23 @@ export default function DocumentCreateModal({
     Math.round(items.reduce((sum, item) => sum + (parseFloat(item.line_total) || 0), 0) * 100) / 100
   );
 
-  // GST Calculation: inclusive back-out when batch costing is ON for INVOICE/MEMO; legacy math when OFF or ESTIMATE
-  const isInclusiveGst = batchEnabled && (docType === 'INVOICE' || docType === 'MEMO');
+  // 1. Base = (Selling Price * 100) / (100 + Tax Slab), 2. Discount on Base, 3. Tax Slab on Changed Base
   let totalCalculatedTax = 0;
+  let totalBaseSubtotal = 0;
   items.forEach((item) => {
-    const itemTotal = parseFloat(item.line_total) || 0;
-    const itemRate = parseFloat(item.gst_rate) || 0;
-    const itemTax = isInclusiveGst
-      ? itemTotal - itemTotal / (1 + itemRate / 100)
-      : itemTotal * (itemRate / 100);
-    totalCalculatedTax += itemTax;
+    const { base, tax } = computeLineWithBaseDiscount(
+      item.qty,
+      item.unit_price,
+      item.discount_pct,
+      item.gst_rate,
+      isInterState
+    );
+    totalBaseSubtotal += base;
+    totalCalculatedTax += tax;
   });
 
   const roundedTaxAmount = Math.round(totalCalculatedTax * 100) / 100;
-  const basePriceSubtotal = Math.max(0, Math.round((grandTotal - roundedTaxAmount) * 100) / 100);
+  const basePriceSubtotal = Math.round(totalBaseSubtotal * 100) / 100;
 
   async function handleSubmit(e) {
     if (e && e.preventDefault) e.preventDefault();
@@ -425,6 +427,11 @@ export default function DocumentCreateModal({
 
     if (docType !== 'MEMO' && !customerName.trim()) {
       showError('Please provide a Customer Name.');
+      return;
+    }
+
+    if (!placeOfSupply.trim()) {
+      showError('Please select a Place of Supply.');
       return;
     }
 
@@ -682,14 +689,21 @@ export default function DocumentCreateModal({
                 onChange={(e) => setPlaceOfSupply(e.target.value)}
                 style={{ cursor: 'pointer' }}
               >
+                <option value="">Select State...</option>
                 {INDIAN_STATES.map((st) => (
                   <option key={st} value={st}>
                     {st}
                   </option>
                 ))}
               </select>
-              <div style={{ fontSize: '0.72rem', color: isInterState ? '#b45309' : '#047857', marginTop: '3px', fontWeight: 600 }}>
-                {isInterState ? '• Inter-State (IGST Applies)' : '• Intra-State (CGST + SGST Applies)'}
+              <div style={{ fontSize: '0.72rem', color: !resolvedOrgState || !placeOfSupply ? 'var(--text-muted)' : isInterState ? '#b45309' : '#047857', marginTop: '3px', fontWeight: 600 }}>
+                {!resolvedOrgState
+                  ? '• Set State of Registration in Settings'
+                  : !placeOfSupply
+                  ? '• Select Place of Supply'
+                  : isInterState
+                  ? '• Inter-State (IGST Applies)'
+                  : '• Intra-State (CGST + SGST Applies)'}
               </div>
             </div>
 
@@ -916,14 +930,20 @@ export default function DocumentCreateModal({
                 {items.map((item, idx) => {
                   const lineTotal = parseFloat(item.line_total) || 0;
                   const itemGst = parseFloat(item.gst_rate) || 0;
-                  const itemTax = isInclusiveGst
-                    ? lineTotal - lineTotal / (1 + itemGst / 100)
-                    : lineTotal * (itemGst / 100);
-                  const itemBase = Math.round((lineTotal - itemTax) * 100) / 100;
+                  const {
+                    base: itemBase,
+                    tax: itemTax,
+                    cgst: itemCgst,
+                    sgst: itemSgst,
+                    igst: itemIgst,
+                  } = computeLineWithBaseDiscount(
+                    item.qty,
+                    item.unit_price,
+                    item.discount_pct,
+                    itemGst,
+                    isInterState
+                  );
                   const halfRate = (itemGst / 2).toFixed(itemGst % 2 === 0 ? 0 : 1);
-                  const itemCgst = isInterState ? 0 : Math.round((itemTax / 2) * 100) / 100;
-                  const itemSgst = isInterState ? 0 : Math.round((itemTax - itemCgst) * 100) / 100;
-                  const itemIgst = isInterState ? Math.round(itemTax * 100) / 100 : 0;
 
                   const minimalInputStyle = {
                     width: '100%',

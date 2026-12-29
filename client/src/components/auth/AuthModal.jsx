@@ -39,7 +39,7 @@ export default function AuthModal({
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [orgName, setOrgName] = useState('');
-  const [orgState, setOrgState] = useState('Delhi');
+  const [orgState, setOrgState] = useState('');
   const [signupPassword, setSignupPassword] = useState('');
   const [showSignupPassword, setShowSignupPassword] = useState(false);
   const [signupLoading, setSignupLoading] = useState(false);
@@ -140,7 +140,13 @@ export default function AuthModal({
       const cleanEmail = email.trim();
       const cleanPhone = phone.trim();
       const cleanOrgName = (orgName || username).trim();
-      const cleanOrgState = orgState.trim() || 'Delhi';
+      const cleanOrgState = orgState.trim();
+      if (!cleanOrgState) {
+        setSignupError('Please select your State of Registration.');
+        setSignupLoading(false);
+        return;
+      }
+      localStorage.setItem('billdesk_org_state', cleanOrgState);
 
       // Generate a distinct unique organization ID at signup
       const orgPrefix = cleanOrgName.replace(/[^a-zA-Z0-9]/g, '').slice(0, 4).toUpperCase() || 'ORG';
@@ -177,6 +183,14 @@ export default function AuthModal({
 
       if (signUpData?.session?.access_token) {
         localStorage.setItem('billdesk_auth_token', signUpData.session.access_token);
+        try {
+          await api.updateSettings({
+            org_name: cleanOrgName,
+            org_state: cleanOrgState,
+            org_phone: cleanPhone,
+            org_email: cleanEmail,
+          });
+        } catch (_e) {}
       }
 
       setSignupSuccessData({
@@ -467,6 +481,7 @@ export default function AuthModal({
                           required
                           style={{ cursor: 'pointer', paddingLeft: '12px' }}
                         >
+                          <option value="">Select State...</option>
                           {INDIAN_STATES.map((st) => (
                             <option key={st} value={st}>
                               {st}

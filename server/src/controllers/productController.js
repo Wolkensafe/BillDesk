@@ -43,6 +43,33 @@ async function updateProduct(req, res, next) {
   }
 }
 
+async function bulkUpsertProducts(req, res, next) {
+  try {
+    const isGuest = Boolean(req.isGuest);
+    const invPerms = Array.isArray(req.permissions?.inventory) ? req.permissions.inventory : [];
+    const allowCreate = isGuest || invPerms.includes('create');
+    const allowEdit = isGuest || invPerms.includes('edit');
+
+    if (!allowCreate && !allowEdit) {
+      return res.status(403).json({
+        success: false,
+        error: 'Access denied: you do not have "create" or "edit" permission on "inventory".',
+      });
+    }
+
+    const { rows, stockMode } = req.body || {};
+    const result = await productService.bulkUpsertProducts({
+      rows,
+      stockMode,
+      allowCreate,
+      allowEdit,
+    });
+    res.json({ success: true, data: result });
+  } catch (err) {
+    next(err);
+  }
+}
+
 async function deleteProduct(req, res, next) {
   try {
     const result = await productService.deleteProduct(req.params.id);
@@ -67,6 +94,7 @@ module.exports = {
   getProduct,
   createProduct,
   updateProduct,
+  bulkUpsertProducts,
   deleteProduct,
   getStockMovements,
 };

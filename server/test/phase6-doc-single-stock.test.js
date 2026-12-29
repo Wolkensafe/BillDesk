@@ -167,6 +167,61 @@ async function run() {
         sheetService.appendRow = origAppend;
         assert.strictEqual(db.prepare("SELECT stock_qty FROM products WHERE product_id = 'P-DOC'").get().stock_qty, 9, 'Stock restored on failed doc save');
         assert.strictEqual(db.prepare('SELECT remaining_qty FROM inventory_batches WHERE id = ?').get(b1.id).remaining_qty, '9.000', 'Batch restored on failed doc save');
+
+        // Verify exact Base Value = (Selling Price * 100) / (100 + Tax slab)
+        const b2 = await batchService.createPurchaseBatch({
+          product_id: 'P-DOC',
+          batch_no: 'D-2',
+          purchase_date: '2026-12-02',
+          received_qty: '5',
+          unit_cost: '1200.00',
+          mrp: '2000.00',
+          gst_rate: '18',
+        });
+        const tallySampleDoc = await documentService.createDocument({
+          doc_type: 'INVOICE',
+          customer_name: 'Walk-in Customer',
+          place_of_supply: 'Delhi',
+          doc_date: '2026-12-28',
+          idempotency_key: 'ui-save-1900',
+          items: [{ product_id: 'P-DOC', product_name: 'Serum', qty: 1, unit_price: 1900, gst_rate: 18, discount_pct: 0, batch_id: b2.id }],
+        });
+        assert.strictEqual(tallySampleDoc.tax_amount, 289.83);
+        assert.strictEqual(Math.round((tallySampleDoc.total - tallySampleDoc.tax_amount) * 100) / 100, 1610.17);
+        await documentService.updateDocumentStatus(tallySampleDoc.doc_id, 'CANCELLED');
+
+        // Verify discount applied on Base Value before GST: 1180 @ 18% GST -> base 1000 -> 10% disc = 100 -> taxable 900 -> GST 162 -> total 1062
+        const discBaseDoc = await documentService.createDocument({
+          doc_type: 'INVOICE',
+          customer_name: 'Walk-in Customer',
+          place_of_supply: 'Delhi',
+          doc_date: '2026-12-28',
+          idempotency_key: 'ui-save-disc-base',
+          items: [{ product_id: 'P-DOC', product_name: 'Serum', qty: 1, unit_price: 1180, gst_rate: 18, discount_pct: 10, batch_id: b2.id }],
+        });
+        assert.strictEqual(discBaseDoc.discount_amount, 100);
+        assert.strictEqual(discBaseDoc.tax_amount, 162);
+        assert.strictEqual(discBaseDoc.cgst, 81);
+        assert.strictEqual(discBaseDoc.sgst, 81);
+        assert.strictEqual(discBaseDoc.total, 1062);
+        assert.strictEqual(discBaseDoc.items[0].discount_amount, 100);
+        assert.strictEqual(discBaseDoc.items[0].line_total, 1062);
+        await documentService.updateDocumentStatus(discBaseDoc.doc_id, 'CANCELLED');
+
+        // Verify tax calculated on rounded base value (100 @ 18% -> base 84.75 -> 18% tax = 15.26 -> total 100.01)
+        const baseTaxDoc = await documentService.createDocument({
+          doc_type: 'INVOICE',
+          customer_name: 'Walk-in Customer',
+          place_of_supply: 'Maharashtra',
+          doc_date: '2026-12-28',
+          idempotency_key: 'ui-save-base-tax-igst',
+          items: [{ product_id: 'P-DOC', product_name: 'Serum', qty: 1, unit_price: 100, gst_rate: 18, discount_pct: 0, batch_id: b2.id }],
+        });
+        assert.strictEqual(baseTaxDoc.tax_type, 'INTER_STATE');
+        assert.strictEqual(baseTaxDoc.tax_amount, 15.26);
+        assert.strictEqual(baseTaxDoc.igst, 15.26);
+        assert.strictEqual(baseTaxDoc.total, 100.01);
+        await documentService.updateDocumentStatus(baseTaxDoc.doc_id, 'CANCELLED');
       });
     } finally {
       settingsService.getSettings = origGetSettings;

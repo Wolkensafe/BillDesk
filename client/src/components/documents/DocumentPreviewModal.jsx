@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Printer, ArrowRightCircle, CheckCircle } from 'lucide-react';
 import Modal from '../common/Modal';
 import { api } from '../../api';
-import { formatCurrency } from '../../utils/formatters';
+import { formatCurrency, computeBaseAndGst } from '../../utils/formatters';
 
 export default function DocumentPreviewModal({
   isOpen,
@@ -113,11 +113,11 @@ export default function DocumentPreviewModal({
               <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
                 <button
                   type="button"
-                  className={`btn ${doc.status === 'PAID' ? 'btn-secondary' : 'btn-success'}`}
+                  className={`btn ${doc.status === 'PAID' ? 'btn-success' : 'btn-secondary'}`}
                   onClick={() => handleStatusChange(doc.status === 'PAID' ? 'PENDING' : 'PAID')}
                   disabled={actionLoading}
                 >
-                  <CheckCircle size={16} /> {doc.status === 'PAID' ? 'Mark as Pending' : 'Mark as Paid'}
+                  <CheckCircle size={16} /> {doc.status === 'PAID' ? 'Paid (Mark Pending)' : 'Mark as Paid'}
                 </button>
                 <button
                   type="button"
@@ -240,13 +240,14 @@ export default function DocumentPreviewModal({
                     .map((item, idx) => {
                     const lineTotal = item.line_total || (item.qty * item.unit_price) || 0;
                     const itemGst = item.gst_rate !== undefined ? item.gst_rate : (doc.tax_pct || 18);
-                    const itemTax = lineTotal * (itemGst / 100);
-                    const itemBase = Math.round((lineTotal - itemTax) * 100) / 100;
-                    const halfRate = (itemGst / 2).toFixed(itemGst % 2 === 0 ? 0 : 1);
                     const isInterState = doc.tax_type === 'INTER_STATE' || doc.igst > 0;
-                    const itemCgst = isInterState ? 0 : Math.round((itemTax / 2) * 100) / 100;
-                    const itemSgst = isInterState ? 0 : Math.round((itemTax - itemCgst) * 100) / 100;
-                    const itemIgst = isInterState ? Math.round(itemTax * 100) / 100 : 0;
+                    const {
+                      base: itemBase,
+                      cgst: itemCgst,
+                      sgst: itemSgst,
+                      igst: itemIgst,
+                    } = computeBaseAndGst(lineTotal, itemGst, isInterState);
+                    const halfRate = (itemGst / 2).toFixed(itemGst % 2 === 0 ? 0 : 1);
 
                     return (
                       <tr key={idx}>

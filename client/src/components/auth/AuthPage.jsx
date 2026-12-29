@@ -47,7 +47,7 @@ export default function AuthPage({
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [orgName, setOrgName] = useState('');
-  const [orgState, setOrgState] = useState('Delhi');
+  const [orgState, setOrgState] = useState('');
   const [signupPassword, setSignupPassword] = useState('');
   const [showSignupPassword, setShowSignupPassword] = useState(false);
   const [signupLoading, setSignupLoading] = useState(false);
@@ -224,7 +224,12 @@ export default function AuthPage({
       const cleanEmail = email.trim().toLowerCase();
       const cleanPhone = phone.trim();
       const cleanOrgName = (orgName || username).trim();
-      const cleanOrgState = orgState.trim() || 'Delhi';
+      const cleanOrgState = orgState.trim();
+      if (!cleanOrgState) {
+        setSignupError('Please select your State of Registration.');
+        setSignupLoading(false);
+        return;
+      }
 
       if (cleanEmail && cleanUsername) {
         try {
@@ -908,6 +913,7 @@ export default function AuthPage({
                         required
                         style={{ cursor: 'pointer' }}
                       >
+                        <option value="">Select State...</option>
                         {INDIAN_STATES.map((st) => (
                           <option key={st} value={st}>
                             {st}

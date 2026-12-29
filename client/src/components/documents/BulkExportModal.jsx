@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import Modal from '../common/Modal';
 import { api } from '../../api';
+import { computeBaseAndGst } from '../../utils/formatters';
 import * as XLSX from 'xlsx';
 
 const DEFAULT_FIELDS = [
@@ -83,11 +84,8 @@ function buildRows(documents) {
     for (const item of items) {
       const lineTotal = parseFloat(item.line_total) || 0;
       const gstRate = parseFloat(item.gst_rate) || 0;
-      const itemTax = lineTotal * (gstRate / 100);
       const isInterState = doc.tax_type === 'INTER_STATE' || (parseFloat(doc.igst) || 0) > 0;
-      const itemCgst = isInterState ? 0 : Math.round((itemTax / 2) * 100) / 100;
-      const itemSgst = isInterState ? 0 : Math.round((itemTax - itemCgst) * 100) / 100;
-      const itemIgst = isInterState ? Math.round(itemTax * 100) / 100 : 0;
+      const { cgst: itemCgst, sgst: itemSgst, igst: itemIgst } = computeBaseAndGst(lineTotal, gstRate, isInterState);
 
       rows.push({
         doc_no: doc.doc_no || '',

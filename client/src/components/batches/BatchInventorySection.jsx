@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import Modal from '../common/Modal';
 import { api } from '../../api';
-import { formatCurrency } from '../../utils/formatters';
+import { formatCurrency, GST_SLABS } from '../../utils/formatters';
 
 function createIdemKey(prefix) {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -416,8 +416,8 @@ export default function BatchInventorySection({
       {/* SUBVIEW 1: BATCH LIST WITH FILTERS & SEARCH */}
       {subView === 'list' && (
         <>
-          <div className="card" style={{ padding: '0.75rem 1rem', display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
-            <div style={{ position: 'relative', flex: '1 1 200px' }}>
+          <div className="card" style={{ padding: '0.9rem 1.15rem', display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'center' }}>
+            <div style={{ position: 'relative', flex: '1 1 220px' }}>
               <Search size={15} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
               <input
                 type="text"
@@ -446,8 +446,8 @@ export default function BatchInventorySection({
             </label>
           </div>
 
-          <div className="table-container card" style={{ padding: 0 }}>
-            <table>
+          <div className="table-container card enterprise-card-flush">
+            <table className="enterprise-table">
               <thead>
                 <tr>
                   <th>Product</th>
@@ -518,8 +518,8 @@ export default function BatchInventorySection({
 
       {/* SUBVIEW 2: OPENING STOCK SUMMARY & EXCEL IMPORT */}
       {subView === 'opening' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
-          <div className="card" style={{ padding: '0.75rem 1rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+          <div className="card" style={{ padding: '0.95rem 1.25rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
             <div style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
               Opening batches attach cost &amp; MRP to unbatched stock without altering system totals.
             </div>
@@ -536,8 +536,8 @@ export default function BatchInventorySection({
             )}
           </div>
 
-          <div className="table-container card" style={{ padding: 0 }}>
-            <table>
+          <div className="table-container card enterprise-card-flush">
+            <table className="enterprise-table">
               <thead>
                 <tr>
                   <th>Product</th>
@@ -594,7 +594,7 @@ export default function BatchInventorySection({
 
       {/* Purchase Batch Modal */}
       <Modal isOpen={activeModal === 'purchase'} onClose={() => setActiveModal(null)} title="Record Purchase Batch">
-        <form onSubmit={handleCreatePurchase} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+        <form onSubmit={handleCreatePurchase} className="enterprise-form-stack">
           {modalError && <div className="banner banner-warning" style={{ margin: 0, padding: '0.5rem 0.75rem' }}>{modalError}</div>}
           <div className="form-grid-2">
             <div className="form-group">
@@ -647,7 +647,17 @@ export default function BatchInventorySection({
           <div className="form-grid-2">
             <div className="form-group">
               <label className="form-label">GST Rate (%)</label>
-              <input type="number" step="0.01" min="0" className="form-input" value={purchaseForm.gst_rate} onChange={(e) => setPurchaseForm({ ...purchaseForm, gst_rate: e.target.value })} />
+              <select
+                className="form-select"
+                value={String(purchaseForm.gst_rate)}
+                onChange={(e) => setPurchaseForm({ ...purchaseForm, gst_rate: e.target.value })}
+              >
+                {GST_SLABS.map((slab) => (
+                  <option key={slab.value} value={slab.value}>
+                    {slab.label}
+                  </option>
+                ))}
+              </select>
             </div>
             <div className="form-group">
               <label className="form-label">Expiry Date (Optional)</label>
@@ -667,7 +677,7 @@ export default function BatchInventorySection({
 
       {/* Opening Batch Modal */}
       <Modal isOpen={activeModal === 'opening'} onClose={() => setActiveModal(null)} title="Add Opening Batch (Existing Stock)">
-        <form onSubmit={handleCreateOpening} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+        <form onSubmit={handleCreateOpening} className="enterprise-form-stack">
           {modalError && <div className="banner banner-warning" style={{ margin: 0, padding: '0.5rem 0.75rem' }}>{modalError}</div>}
           <div className="form-grid-2">
             <div className="form-group">
@@ -701,7 +711,17 @@ export default function BatchInventorySection({
           <div className="form-grid-2">
             <div className="form-group">
               <label className="form-label">GST Rate (%)</label>
-              <input type="number" step="0.01" min="0" className="form-input" value={openingForm.gst_rate} onChange={(e) => setOpeningForm({ ...openingForm, gst_rate: e.target.value })} />
+              <select
+                className="form-select"
+                value={String(openingForm.gst_rate)}
+                onChange={(e) => setOpeningForm({ ...openingForm, gst_rate: e.target.value })}
+              >
+                {GST_SLABS.map((slab) => (
+                  <option key={slab.value} value={slab.value}>
+                    {slab.label}
+                  </option>
+                ))}
+              </select>
             </div>
             <div className="form-group">
               <label className="form-label">Expiry Date (Optional)</label>
@@ -717,10 +737,10 @@ export default function BatchInventorySection({
 
       {/* Validated Excel Import Preview Modal */}
       <Modal isOpen={activeModal === 'import'} onClose={() => setActiveModal(null)} title={`Import Opening Batches (${importRows.length} rows)`}>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+        <div className="enterprise-form-stack">
           {modalError && <div className="banner banner-warning" style={{ margin: 0, padding: '0.6rem 0.85rem', whiteSpace: 'pre-line', fontSize: '0.8rem' }}>{modalError}</div>}
           <div style={{ maxHeight: '280px', overflowY: 'auto' }}>
-            <table>
+            <table className="enterprise-table">
               <thead>
                 <tr><th>Product</th><th>Batch</th><th style={{ textAlign: 'right' }}>Qty</th><th style={{ textAlign: 'right' }}>Cost</th><th style={{ textAlign: 'right' }}>MRP</th></tr>
               </thead>
@@ -746,7 +766,7 @@ export default function BatchInventorySection({
 
       {/* Supplier Modal */}
       <Modal isOpen={activeModal === 'supplier'} onClose={() => setActiveModal(null)} title="Add Supplier">
-        <form onSubmit={handleCreateSupplier} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+        <form onSubmit={handleCreateSupplier} className="enterprise-form-stack">
           {modalError && <div className="banner banner-warning" style={{ margin: 0, padding: '0.5rem 0.75rem' }}>{modalError}</div>}
           <div className="form-group">
             <label className="form-label">Supplier Name *</label>
@@ -771,7 +791,7 @@ export default function BatchInventorySection({
 
       {/* Damage / Expiry Loss Modal */}
       <Modal isOpen={activeModal === 'loss'} onClose={() => setActiveModal(null)} title={`Record Loss — ${lossForm.batch_label}`}>
-        <form onSubmit={handleRecordLoss} style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+        <form onSubmit={handleRecordLoss} className="enterprise-form-stack">
           {modalError && <div className="banner banner-warning" style={{ margin: 0, padding: '0.5rem 0.75rem' }}>{modalError}</div>}
           <div className="form-grid-2">
             <div className="form-group">

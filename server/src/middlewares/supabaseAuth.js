@@ -1,10 +1,11 @@
 const { createClient } = require('@supabase/supabase-js');
-const { SUPABASE_URL, SUPABASE_SECRET_KEY } = require('../config/supabaseConfig');
+const { SUPABASE_URL, SUPABASE_SECRET_KEY, SUPABASE_PUBLISHABLE_KEY } = require('../config/supabaseConfig');
 const { runWithTenant } = require('../services/sqlite');
 
-// Supabase client using server config
-const supabase = (SUPABASE_URL && SUPABASE_SECRET_KEY)
-  ? createClient(SUPABASE_URL, SUPABASE_SECRET_KEY, { auth: { persistSession: false } })
+// Supabase client using server config (publishable key suffices for JWT auth.getUser verification)
+const supabaseAuthKey = SUPABASE_SECRET_KEY || SUPABASE_PUBLISHABLE_KEY;
+const supabase = (SUPABASE_URL && supabaseAuthKey)
+  ? createClient(SUPABASE_URL, supabaseAuthKey, { auth: { persistSession: false } })
   : null;
 
 // Lazy-require rbacService to avoid circular deps at module-load time

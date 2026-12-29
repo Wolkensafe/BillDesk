@@ -439,15 +439,17 @@ async function runTests() {
     );
     assert.strictEqual(discInvRes.status, 201, `Product-wise discount invoice failed: ${JSON.stringify(discInvRes.body)}`);
     assert.strictEqual(discInvRes.body.data.subtotal, 1400);
-    assert.strictEqual(discInvRes.body.data.discount_amount, 200);
-    assert.strictEqual(discInvRes.body.data.total, 1200);
+    // 1000 @ 18% GST -> base 847.46 -> 10% disc on base = 84.75 -> changed base 762.71 + 18% tax 137.29 = 900.00
+    // 400 @ 18% GST -> base 338.98 -> 25% disc on base = 84.75 -> changed base 254.23 + 18% tax 45.76 = 299.99
+    assert.strictEqual(discInvRes.body.data.discount_amount, 169.5);
+    assert.strictEqual(discInvRes.body.data.total, 1199.99);
     const fetchedDiscInv = await makeRequest(baseUrl, `/api/documents/${discInvRes.body.data.doc_id}`, 'GET', null, ownerHeaders);
     assert.strictEqual(fetchedDiscInv.status, 200);
-    assert.strictEqual(fetchedDiscInv.body.data.discount_amount, 200);
+    assert.strictEqual(fetchedDiscInv.body.data.discount_amount, 169.5);
     assert.strictEqual(fetchedDiscInv.body.data.items[0].discount_pct, 10);
-    assert.strictEqual(fetchedDiscInv.body.data.items[0].discount_amount, 100);
+    assert.strictEqual(fetchedDiscInv.body.data.items[0].discount_amount, 84.75);
     assert.strictEqual(fetchedDiscInv.body.data.items[1].discount_pct, 25);
-    assert.strictEqual(fetchedDiscInv.body.data.items[1].discount_amount, 100);
+    assert.strictEqual(fetchedDiscInv.body.data.items[1].discount_amount, 84.75);
 
     // Edit invoice via PUT /api/documents/:id
     const editedInvRes = await makeRequest(
@@ -466,8 +468,8 @@ async function runTests() {
     assert.strictEqual(editedInvRes.status, 200, `Edit invoice failed: ${JSON.stringify(editedInvRes.body)}`);
     assert.strictEqual(editedInvRes.body.data.customer_name, 'Discount Client Updated');
     assert.strictEqual(editedInvRes.body.data.subtotal, 2000);
-    assert.strictEqual(editedInvRes.body.data.discount_amount, 200);
-    assert.strictEqual(editedInvRes.body.data.total, 1800);
+    assert.strictEqual(editedInvRes.body.data.discount_amount, 169.49);
+    assert.strictEqual(editedInvRes.body.data.total, 1800.01);
 
     // Bulk export endpoint check: GET /api/documents?type=INVOICE&includeItems=true
     const bulkRes = await makeRequest(baseUrl, '/api/documents?type=INVOICE&includeItems=true', 'GET', null, ownerHeaders);

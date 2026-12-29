@@ -8,11 +8,16 @@ import {
   Trash2,
   History,
   X,
+  Layers,
+  Upload,
+  Download,
 } from 'lucide-react';
 import Modal from '../common/Modal';
 import BatchInventorySection from '../batches/BatchInventorySection';
+import BulkInventoryModal from './BulkInventoryModal';
+import { downloadInventoryTemplate } from '../../utils/inventoryExcel';
 import { api } from '../../api';
-import { formatCurrency } from '../../utils/formatters';
+import { formatCurrency, GST_SLABS } from '../../utils/formatters';
 
 export default function InventoryView({ refreshTrigger, canDo = () => true }) {
   const [products, setProducts] = useState([]);
@@ -21,6 +26,10 @@ export default function InventoryView({ refreshTrigger, canDo = () => true }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTab, setActiveTab] = useState('products'); // 'products' or 'movements' or 'batches'
   const [batchEnabled, setBatchEnabled] = useState(false);
+  const [suppliers, setSuppliers] = useState([]);
+  const [allBatches, setAllBatches] = useState([]);
+  const canViewFinancials = canDo('dashboard', 'view_financials');
+  const todayStr = new Date().toISOString().split('T')[0];
 
   // Form Modal state (Add or Edit)
   const [isFormOpen, setIsFormOpen] = useState(false);
@@ -41,11 +50,45 @@ export default function InventoryView({ refreshTrigger, canDo = () => true }) {
   });
   const [formError, setFormError] = useState(null);
   const [submitting, setSubmitting] = useState(false);
+  const [queuedBatches, setQueuedBatches] = useState([]);
+  const [isBulkModalOpen, setIsBulkModalOpen] = useState(false);
+  const [bulkSuccessBanner, setBulkSuccessBanner] = useState('');
+
+  function makeNewBatchRow(defaultMrp = '') {
+    return {
+      _key: `qb-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      idempotency_key: `pur-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      batch_no: '',
+      supplier_id: '',
+      qty: '',
+      unit_cost: '',
+      mrp: defaultMrp !== undefined && defaultMrp !== null && defaultMrp !== '' ? String(defaultMrp) : '',
+      expiry_date: '',
+    };
+  }
+
+  async function loadBatchContext() {
+    try {
+      const statusRes = await api.getBatchStatus();
+      const enabled = Boolean(statusRes?.data?.enabled);
+      setBatchEnabled(enabled);
+      if (enabled) {
+        const [supRes, batchRes] = await Promise.all([
+          api.getSuppliers().catch(() => ({ data: [] })),
+          api.getBatches(null, true).catch(() => ({ data: [] })),
+        ]);
+        setSuppliers(supRes?.data || []);
+        setAllBatches(batchRes?.data || []);
+      }
+    } catch (_e) {
+      setBatchEnabled(false);
+    }
+  }
 
   useEffect(() => {
     loadProducts(searchQuery);
     loadMovements();
-    api.getBatchStatus().then((r) => setBatchEnabled(Boolean(r?.data?.enabled))).catch(() => setBatchEnabled(false));
+    loadBatchContext();
   }, [refreshTrigger]);
 
   // Debounced search on typing
@@ -93,6 +136,7 @@ export default function InventoryView({ refreshTrigger, canDo = () => true }) {
       gst_rate: '18',
       discount_pct: '0',
     });
+    setQueuedBatches([]);
     setFormError(null);
     setIsFormOpen(true);
   }
@@ -113,6 +157,7 @@ export default function InventoryView({ refreshTrigger, canDo = () => true }) {
       gst_rate: product.gst_rate !== undefined ? product.gst_rate : '18',
       discount_pct: product.discount_pct !== undefined ? product.discount_pct : '0',
     });
+    setQueuedBatches([]);
     setFormError(null);
     setIsFormOpen(true);
   }
@@ -198,13 +243,44 @@ export default function InventoryView({ refreshTrigger, canDo = () => true }) {
       return;
     }
 
+    const activeQueuedBatches = batchEnabled
+      ? queuedBatches.filter(
+          (b) =>
+            String(b.qty || '').trim() !== '' ||
+            String(b.batch_no || '').trim() !== '' ||
+            String(b.mrp || '').trim() !== '' ||
+            String(b.unit_cost || '').trim() !== ''
+        )
+      : [];
+
+    for (let i = 0; i < activeQueuedBatches.length; i += 1) {
+      const b = activeQueuedBatches[i];
+      const bQty = parseFloat(b.qty);
+      const bCost = canViewFinancials ? parseFloat(b.unit_cost) : 0;
+      const bMrp = parseFloat(b.mrp || formData.price);
+      if (!Number.isFinite(bQty) || bQty <= 0) {
+        setFormError(`Batch row #${i + 1}: Quantity must be greater than 0.`);
+        return;
+      }
+      if (canViewFinancials && (!Number.isFinite(bCost) || bCost < 0)) {
+        setFormError(`Batch row #${i + 1}: Unit Cost cannot be negative or blank.`);
+        return;
+      }
+      if (!Number.isFinite(bMrp) || bMrp < 0) {
+        setFormError(`Batch row #${i + 1}: MRP cannot be negative.`);
+        return;
+      }
+    }
+
     setSubmitting(true);
     try {
+      const useBatchesForAddStock = formMode === 'add' && activeQueuedBatches.length > 0;
       const payload = {
         name: formData.name.trim(),
         unit: formData.unit.trim(),
         price: parsedPrice,
-        stock_qty: parsedStock,
+        // If batches are queued on Add/Restock, createPurchaseBatch will increment stock once per batch
+        stock_qty: useBatchesForAddStock ? 0 : parsedStock,
         min_stock: parsedMinStock,
         description: formData.description.trim(),
         hsn_code: formData.hsn_code.trim(),
@@ -212,18 +288,39 @@ export default function InventoryView({ refreshTrigger, canDo = () => true }) {
         discount_pct: Math.round(parsedDiscount * 100) / 100,
       };
 
+      let targetProductId = editingId;
       if (formMode === 'add') {
         if (formData.product_id.trim()) {
           payload.product_id = formData.product_id.trim();
         }
-        await api.createProduct(payload);
+        const res = await api.createProduct(payload);
+        targetProductId = res?.data?.product_id || matchedExisting?.product_id || payload.product_id;
       } else {
         await api.updateProduct(editingId, payload);
       }
 
+      if (activeQueuedBatches.length > 0 && targetProductId) {
+        for (const b of activeQueuedBatches) {
+          await api.createPurchaseBatch({
+            product_id: targetProductId,
+            supplier_id: b.supplier_id || undefined,
+            batch_no: b.batch_no.trim() || undefined,
+            purchase_date: todayStr,
+            received_qty: b.qty,
+            unit_cost: canViewFinancials ? b.unit_cost : '0',
+            mrp: b.mrp !== '' ? b.mrp : String(parsedPrice),
+            gst_rate: String(parseFloat(formData.gst_rate) || 0),
+            expiry_date: b.expiry_date || undefined,
+            idempotency_key: b.idempotency_key,
+          });
+        }
+      }
+
       setIsFormOpen(false);
+      setQueuedBatches([]);
       loadProducts(searchQuery);
       loadMovements();
+      if (batchEnabled) loadBatchContext();
     } catch (err) {
       setFormError(err.message || 'Error saving product.');
     } finally {
@@ -256,12 +353,57 @@ export default function InventoryView({ refreshTrigger, canDo = () => true }) {
           </p>
         </div>
 
-        {canDo('inventory', 'create') && (
-          <button className="btn btn-primary" onClick={handleOpenAdd}>
-            <Plus size={16} /> Add Product
-          </button>
-        )}
+        <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', alignItems: 'center' }}>
+          {(canDo('inventory', 'create') || canDo('inventory', 'edit')) && (
+            <>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => downloadInventoryTemplate()}
+              >
+                <Download size={16} /> Template (.xlsx)
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setIsBulkModalOpen(true)}
+              >
+                <Upload size={16} /> Bulk Upload
+              </button>
+            </>
+          )}
+          {canDo('inventory', 'create') && (
+            <button className="btn btn-primary" onClick={handleOpenAdd}>
+              <Plus size={16} /> Add Product
+            </button>
+          )}
+        </div>
       </div>
+
+      {bulkSuccessBanner && (
+        <div
+          className="banner"
+          style={{
+            marginBottom: '1rem',
+            background: '#ecfdf5',
+            border: '1px solid #a7f3d0',
+            color: '#065f46',
+            justifyContent: 'space-between',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <CheckCircle2 size={18} />
+            <span>{bulkSuccessBanner}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setBulkSuccessBanner('')}
+            style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: '#065f46', display: 'inline-flex' }}
+          >
+            <X size={16} />
+          </button>
+        </div>
+      )}
 
       {/* Tabs & Search Filter Card */}
       <div className="card" style={{ padding: '1rem', marginBottom: '1.5rem' }}>
@@ -365,6 +507,21 @@ export default function InventoryView({ refreshTrigger, canDo = () => true }) {
                       {/* Name */}
                       <td>
                         <div style={{ fontWeight: 600 }}>{p.name}</div>
+                        {batchEnabled && (() => {
+                          const prodBatches = allBatches.filter(
+                            (b) => b.product_id === p.product_id && parseFloat(b.remaining_qty) > 0
+                          );
+                          if (prodBatches.length === 0) return null;
+                          const mrps = prodBatches.map((b) => parseFloat(b.mrp) || 0);
+                          const minMrp = Math.min(...mrps);
+                          const maxMrp = Math.max(...mrps);
+                          return (
+                            <div style={{ fontSize: '0.72rem', color: 'var(--color-primary)', fontWeight: 600, marginTop: '2px', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                              <Layers size={11} />
+                              {prodBatches.length} active {prodBatches.length === 1 ? 'batch' : 'batches'} · MRP {minMrp === maxMrp ? formatCurrency(minMrp) : `${formatCurrency(minMrp)}–${formatCurrency(maxMrp)}`}
+                            </div>
+                          );
+                        })()}
                         {isLow && (
                           <div style={{ fontSize: '0.72rem', color: 'var(--color-danger)', fontWeight: 600, marginTop: '2px' }}>
                             ⚠️ At/below minimum stock ({p.min_stock} {p.unit})
@@ -519,7 +676,8 @@ export default function InventoryView({ refreshTrigger, canDo = () => true }) {
       {/* Add / Edit Product Modal */}
       <Modal
         isOpen={isFormOpen}
-        onClose={() => setIsFormOpen(false)}
+        onClose={() => !submitting && setIsFormOpen(false)}
+        size={batchEnabled ? 'large' : 'default'}
         title={formMode === 'add' ? 'Add New Product' : `Edit Product: ${editingId}`}
         footer={
           <>
@@ -542,15 +700,29 @@ export default function InventoryView({ refreshTrigger, canDo = () => true }) {
           </>
         }
       >
-        <form onSubmit={handleSaveProduct}>
+        <form onSubmit={handleSaveProduct} className="enterprise-form-stack">
           {formError && (
-            <div className="banner banner-warning" style={{ marginBottom: '1rem' }}>
+            <div className="banner banner-warning" style={{ margin: 0 }}>
               <AlertTriangle size={18} />
               <span>{formError}</span>
             </div>
           )}
 
+          {/* Row 1: Identity */}
           <div className="form-grid-2">
+            <div className="form-group">
+              <label className="form-label">Product Name *</label>
+              <input
+                type="text"
+                className="form-input"
+                required
+                placeholder="e.g. Stainless Steel Hex Bolt M12"
+                value={formData.name}
+                onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                disabled={formMode === 'add' && Boolean(matchedExisting)}
+              />
+            </div>
+
             <div className="form-group">
               <label className="form-label">Product ID</label>
               <input
@@ -568,7 +740,10 @@ export default function InventoryView({ refreshTrigger, canDo = () => true }) {
                 </div>
               )}
             </div>
+          </div>
 
+          {/* Row 2: Pricing & Stock (collected upfront) */}
+          <div className="form-grid-3">
             <div className="form-group">
               <label className="form-label">Unit of Measure *</label>
               <select
@@ -585,21 +760,51 @@ export default function InventoryView({ refreshTrigger, canDo = () => true }) {
                 <option value="set">Set (set)</option>
               </select>
             </div>
+
+            <div className="form-group">
+              <label className="form-label">Price per Unit (₹) *</label>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                required
+                className="form-input"
+                placeholder="0.00"
+                value={formData.price}
+                onChange={(e) => setFormData({ ...formData, price: e.target.value })}
+                disabled={formMode === 'add' && Boolean(matchedExisting)}
+              />
+            </div>
+
+            <div className="form-group">
+              <label className="form-label">
+                {formMode === 'add' && matchedExisting ? 'Add Stock Quantity *' : 'Stock Quantity *'}
+              </label>
+              {formMode === 'add' && batchEnabled && queuedBatches.length > 0 ? (
+                <input
+                  type="number"
+                  className="form-input"
+                  readOnly
+                  value={queuedBatches.reduce((sum, b) => sum + (parseFloat(b.qty) || 0), 0)}
+                  title="Auto-calculated from initial batches below"
+                  style={{ background: '#f1f5f9', fontWeight: 700 }}
+                />
+              ) : (
+                <input
+                  type="number"
+                  step="any"
+                  min="0"
+                  required
+                  className="form-input"
+                  placeholder="0"
+                  value={formData.stock_qty}
+                  onChange={(e) => setFormData({ ...formData, stock_qty: e.target.value })}
+                />
+              )}
+            </div>
           </div>
 
-          <div className="form-group">
-            <label className="form-label">Product Name *</label>
-            <input
-              type="text"
-              className="form-input"
-              required
-              placeholder="e.g. Stainless Steel Hex Bolt M12"
-              value={formData.name}
-              onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-              disabled={formMode === 'add' && Boolean(matchedExisting)}
-            />
-          </div>
-
+          {/* Row 3: Tax & Discount */}
           <div className="form-grid-3">
             <div className="form-group">
               <label className="form-label">HSN / SAC Code</label>
@@ -621,11 +826,11 @@ export default function InventoryView({ refreshTrigger, canDo = () => true }) {
                 onChange={(e) => setFormData({ ...formData, gst_rate: e.target.value })}
                 disabled={formMode === 'add' && Boolean(matchedExisting)}
               >
-                <option value="0">0% (Exempt)</option>
-                <option value="5">5%</option>
-                <option value="12">12%</option>
-                <option value="18">18% (Standard)</option>
-                <option value="28">28%</option>
+                {GST_SLABS.map((slab) => (
+                  <option key={slab.value} value={slab.value}>
+                    {slab.label}
+                  </option>
+                ))}
               </select>
             </div>
 
@@ -645,48 +850,8 @@ export default function InventoryView({ refreshTrigger, canDo = () => true }) {
             </div>
           </div>
 
-          <div className="form-group">
-            <label className="form-label">Description / Specifications</label>
-            <textarea
-              rows="2"
-              className="form-textarea"
-              placeholder="Detailed technical description or specifications..."
-              value={formData.description}
-              onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-              disabled={formMode === 'add' && Boolean(matchedExisting)}
-            />
-          </div>
-
-          <div className="form-grid-3">
-            <div className="form-group">
-              <label className="form-label">Price per Unit (₹) *</label>
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                required
-                className="form-input"
-                placeholder="0.00"
-                value={formData.price}
-                onChange={(e) => setFormData({ ...formData, price: e.target.value })}
-                disabled={formMode === 'add' && Boolean(matchedExisting)}
-              />
-            </div>
-
-            <div className="form-group">
-              <label className="form-label">{formMode === 'add' && matchedExisting ? 'Add Stock Quantity *' : 'Stock Quantity *'}</label>
-              <input
-                type="number"
-                step="any"
-                min="0"
-                required
-                className="form-input"
-                placeholder="0"
-                value={formData.stock_qty}
-                onChange={(e) => setFormData({ ...formData, stock_qty: e.target.value })}
-              />
-            </div>
-
+          {/* Row 4: Min Stock & Specifications */}
+          <div className="form-grid-2">
             <div className="form-group">
               <label className="form-label">Min Stock Threshold</label>
               <input
@@ -700,9 +865,242 @@ export default function InventoryView({ refreshTrigger, canDo = () => true }) {
                 disabled={formMode === 'add' && Boolean(matchedExisting)}
               />
             </div>
+
+            <div className="form-group">
+              <label className="form-label">Description / Specifications</label>
+              <input
+                type="text"
+                className="form-input"
+                placeholder="Technical description or remarks..."
+                value={formData.description}
+                onChange={(e) => setFormData({ ...formData, description: e.target.value })}
+                disabled={formMode === 'add' && Boolean(matchedExisting)}
+              />
+            </div>
           </div>
+
+          {/* Multiple Batch Management (when feature flag is enabled) */}
+          {batchEnabled && (() => {
+            const targetProdId = formMode === 'edit' ? editingId : matchedExisting?.product_id;
+            const existingProdBatches = targetProdId
+              ? allBatches.filter((b) => b.product_id === targetProdId)
+              : [];
+
+            return (
+              <div
+                style={{
+                  border: '1px solid var(--border-light)',
+                  borderRadius: 'var(--radius-md)',
+                  background: '#f8fafc',
+                  padding: '0.9rem 1rem',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.75rem',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: '0.88rem', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <Layers size={15} color="var(--color-primary)" />
+                      Multiple Batches &amp; MRP
+                    </div>
+                    <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)' }}>
+                      {formMode === 'edit'
+                        ? 'Existing batches for this product and add new purchase batches.'
+                        : 'Optional: add one or more opening/purchase batches right while creating this product.'}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => setQueuedBatches((prev) => [...prev, makeNewBatchRow(formData.price)])}
+                  >
+                    <Plus size={14} /> Add Batch Row
+                  </button>
+                </div>
+
+                {existingProdBatches.length > 0 && (
+                  <div style={{ overflowX: 'auto', border: '1px solid var(--border-light)', borderRadius: 'var(--radius-sm)', background: '#ffffff' }}>
+                    <table className="enterprise-table">
+                      <thead>
+                        <tr>
+                          <th>Batch No</th>
+                          <th>Supplier</th>
+                          <th>Expiry</th>
+                          {canViewFinancials && <th style={{ textAlign: 'right' }}>Cost</th>}
+                          <th style={{ textAlign: 'right' }}>MRP</th>
+                          <th style={{ textAlign: 'right' }}>Rem / Recv</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {existingProdBatches.map((b) => (
+                          <tr key={b.id}>
+                            <td style={{ fontFamily: 'monospace', fontWeight: 600 }}>{b.batch_no}</td>
+                            <td>{b.supplier_name || '—'}</td>
+                            <td>{b.expiry_date || '—'}</td>
+                            {canViewFinancials && (
+                              <td style={{ textAlign: 'right' }}>{b.unit_cost !== null ? formatCurrency(b.unit_cost) : '—'}</td>
+                            )}
+                            <td style={{ textAlign: 'right' }}>{formatCurrency(b.mrp)}</td>
+                            <td style={{ textAlign: 'right', fontWeight: 600 }}>{b.remaining_qty} / {b.received_qty}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {queuedBatches.length > 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                    {queuedBatches.map((qb, qIdx) => (
+                      <div
+                        key={qb._key}
+                        style={{
+                          display: 'grid',
+                          gridTemplateColumns: canViewFinancials
+                            ? 'minmax(90px, 1fr) minmax(110px, 1.1fr) 78px 92px 92px 124px 32px'
+                            : 'minmax(100px, 1fr) minmax(120px, 1.2fr) 86px 100px 130px 32px',
+                          gap: '6px',
+                          alignItems: 'end',
+                          background: '#ffffff',
+                          padding: '0.6rem',
+                          borderRadius: 'var(--radius-sm)',
+                          border: '1px solid var(--border-light)',
+                        }}
+                      >
+                        <div>
+                          <label style={{ fontSize: '0.68rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Batch #{qIdx + 1}</label>
+                          <input
+                            type="text"
+                            className="form-input"
+                            style={{ padding: '0.4rem 0.55rem', fontSize: '0.8rem' }}
+                            placeholder="Auto"
+                            value={qb.batch_no}
+                            onChange={(e) => {
+                              const next = [...queuedBatches];
+                              next[qIdx] = { ...next[qIdx], batch_no: e.target.value };
+                              setQueuedBatches(next);
+                            }}
+                          />
+                        </div>
+                        <div>
+                          <label style={{ fontSize: '0.68rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Supplier</label>
+                          <select
+                            className="form-select"
+                            style={{ padding: '0.4rem 0.45rem', fontSize: '0.8rem' }}
+                            value={qb.supplier_id}
+                            onChange={(e) => {
+                              const next = [...queuedBatches];
+                              next[qIdx] = { ...next[qIdx], supplier_id: e.target.value };
+                              setQueuedBatches(next);
+                            }}
+                          >
+                            <option value="">Direct</option>
+                            {suppliers.map((s) => (
+                              <option key={s.id} value={s.id}>{s.name}</option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label style={{ fontSize: '0.68rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Qty *</label>
+                          <input
+                            type="number"
+                            step="0.001"
+                            min="0.001"
+                            className="form-input"
+                            style={{ padding: '0.4rem 0.5rem', fontSize: '0.8rem' }}
+                            placeholder="0"
+                            value={qb.qty}
+                            onChange={(e) => {
+                              const next = [...queuedBatches];
+                              next[qIdx] = { ...next[qIdx], qty: e.target.value };
+                              setQueuedBatches(next);
+                            }}
+                          />
+                        </div>
+                        {canViewFinancials && (
+                          <div>
+                            <label style={{ fontSize: '0.68rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Cost (₹) *</label>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              className="form-input"
+                              style={{ padding: '0.4rem 0.5rem', fontSize: '0.8rem' }}
+                              placeholder="0.00"
+                              value={qb.unit_cost}
+                              onChange={(e) => {
+                                const next = [...queuedBatches];
+                                next[qIdx] = { ...next[qIdx], unit_cost: e.target.value };
+                                setQueuedBatches(next);
+                              }}
+                            />
+                          </div>
+                        )}
+                        <div>
+                          <label style={{ fontSize: '0.68rem', fontWeight: 600, color: 'var(--text-secondary)' }}>MRP (₹) *</label>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            className="form-input"
+                            style={{ padding: '0.4rem 0.5rem', fontSize: '0.8rem' }}
+                            placeholder="0.00"
+                            value={qb.mrp}
+                            onChange={(e) => {
+                              const next = [...queuedBatches];
+                              next[qIdx] = { ...next[qIdx], mrp: e.target.value };
+                              setQueuedBatches(next);
+                            }}
+                          />
+                        </div>
+                        <div>
+                          <label style={{ fontSize: '0.68rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Expiry</label>
+                          <input
+                            type="date"
+                            className="form-input"
+                            style={{ padding: '0.38rem 0.45rem', fontSize: '0.78rem' }}
+                            value={qb.expiry_date}
+                            onChange={(e) => {
+                              const next = [...queuedBatches];
+                              next[qIdx] = { ...next[qIdx], expiry_date: e.target.value };
+                              setQueuedBatches(next);
+                            }}
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          title="Remove batch row"
+                          className="btn btn-icon btn-secondary btn-sm"
+                          style={{ color: 'var(--color-danger)', padding: '6px' }}
+                          onClick={() => setQueuedBatches((prev) => prev.filter((_, idx) => idx !== qIdx))}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
         </form>
       </Modal>
+
+      <BulkInventoryModal
+        isOpen={isBulkModalOpen}
+        onClose={() => setIsBulkModalOpen(false)}
+        products={products}
+        canCreate={canDo('inventory', 'create')}
+        canEdit={canDo('inventory', 'edit')}
+        onSuccess={(result) => {
+          setBulkSuccessBanner(
+            `Bulk inventory applied: ${result?.updated_count || 0} updated, ${result?.created_count || 0} created.`
+          );
+          loadProducts(searchQuery);
+          loadMovements();
+        }}
+      />
     </div>
   );
 }

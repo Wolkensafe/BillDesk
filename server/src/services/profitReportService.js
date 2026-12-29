@@ -12,6 +12,7 @@
 
 const sqlite = require('./sqlite');
 const batchService = require('./batchService');
+const documentService = require('./documentService');
 const decimal = require('../utils/decimal');
 
 const DEFAULT_ALERT_CONFIG = {
@@ -89,39 +90,61 @@ async function updateAlertConfig(data = {}) {
 async function getBatchDashboardReport({ canViewFinancials = true } = {}) {
   await batchService.assertBatchCostingEnabled();
 
-  const [batches, priceChanges, alertConfig, reconciliation] = await Promise.all([
+  const [batches, priceChanges, alertConfig, reconciliation, allDocuments] = await Promise.all([
     batchService.listBatches({ include_empty: true, canViewFinancials }),
     canViewFinancials ? batchService.getPriceChanges({ canViewFinancials: true }) : Promise.resolve([]),
     getAlertConfig(),
     batchService.reconcileBatches({ mode: 'CHECK' }),
+    documentService.getAllDocuments().catch(() => []),
   ]);
 
   let allocations = [];
-  let productsMap = new Map();
-  let untrackedSalesCount = 0;
+  const productsMap = new Map();
+  const docStatusMap = new Map();
+  const activeSalesDocs = (allDocuments || []).filter((d) => {
+    const type = String(d.doc_type || '').toUpperCase();
+    const status = String(d.status || '').toUpperCase();
+    if (type === 'INVOICE' || type === 'MEMO') {
+      docStatusMap.set(d.doc_id, { ...d, doc_type: type, status });
+      return status !== 'CANCELLED';
+    }
+    return false;
+  });
+
+  let paidBilledTotal = '0.00';
+  let pendingBilledTotal = '0.00';
+  let paidInvoicesCount = 0;
+  let pendingInvoicesCount = 0;
+  for (const d of activeSalesDocs) {
+    const totalStr = decimal.round2(String(d.total || '0'));
+    if (d.doc_type === 'MEMO' || d.status === 'PAID') {
+      paidBilledTotal = decimal.add(paidBilledTotal, totalStr, 2);
+      if (d.doc_type === 'INVOICE') paidInvoicesCount += 1;
+    } else {
+      const pendStr = decimal.round2(String(d.balance_due !== undefined ? d.balance_due : (d.total || '0')));
+      pendingBilledTotal = decimal.add(pendingBilledTotal, pendStr, 2);
+      if (d.doc_type === 'INVOICE') pendingInvoicesCount += 1;
+    }
+  }
 
   if (batchService.useSupabaseMode()) {
     const orgId = sqlite.getCurrentOrgId();
     const sb = batchService.getSbClient();
-    const [{ data: allocRows }, { data: prodRows }, { data: docRows }] = await Promise.all([
+    const [{ data: allocRows }, { data: prodRows }] = await Promise.all([
       sb.from('batch_allocations').select('*').eq('org_id', orgId).order('created_at', { ascending: false }),
       sb.from('products').select('product_id, name, unit').eq('org_id', orgId),
-      sb.from('documents').select('doc_id, doc_type, status').eq('org_id', orgId).in('doc_type', ['INVOICE', 'MEMO']),
     ]);
     allocations = allocRows || [];
     for (const p of prodRows || []) productsMap.set(p.product_id, p);
-    const trackedDocIds = new Set(allocations.filter((a) => a.allocation_type === 'SALE').map((a) => a.doc_id));
-    untrackedSalesCount = (docRows || []).filter((d) => d.status !== 'CANCELLED' && !trackedDocIds.has(d.doc_id)).length;
   } else {
     const db = sqlite.resolveDb();
     allocations = db.prepare('SELECT * FROM batch_allocations ORDER BY created_at DESC').all();
     for (const p of db.prepare('SELECT product_id, name, unit FROM products').all()) {
       productsMap.set(p.product_id, p);
     }
-    const salesDocs = db.prepare("SELECT doc_id, status FROM documents WHERE doc_type IN ('INVOICE', 'MEMO')").all();
-    const trackedDocIds = new Set(allocations.filter((a) => a.allocation_type === 'SALE').map((a) => a.doc_id));
-    untrackedSalesCount = salesDocs.filter((d) => d.status !== 'CANCELLED' && !trackedDocIds.has(d.doc_id)).length;
   }
+  const trackedDocIds = new Set(allocations.filter((a) => a.allocation_type === 'SALE').map((a) => a.doc_id));
+  const untrackedSalesCount = activeSalesDocs.filter((d) => !trackedDocIds.has(d.doc_id)).length;
 
   // 1. Stock Value at Cost & MRP (active batches)
   let totalCostStockValue = '0.00';
@@ -186,6 +209,8 @@ async function getBatchDashboardReport({ canViewFinancials = true } = {}) {
 
   // 4. Gross Profit Report (strictly from batch_allocations; excludes RECONCILE_OFF_FLAG)
   let grossSalesProfit = '0.00';
+  let paidSalesProfit = '0.00';
+  let pendingSalesProfit = '0.00';
   let totalLosses = '0.00';
   let totalRevenueExclGst = '0.00';
   let totalCogs = '0.00';
@@ -223,6 +248,13 @@ async function getBatchDashboardReport({ canViewFinancials = true } = {}) {
       totalRevenueExclGst = decimal.add(totalRevenueExclGst, revLine, 2);
       totalCogs = decimal.add(totalCogs, cogsLine, 2);
       grossSalesProfit = decimal.add(grossSalesProfit, gpLine, 2);
+
+      const docMeta = docStatusMap.get(a.doc_id);
+      if (docMeta && docMeta.doc_type === 'INVOICE' && docMeta.status !== 'PAID' && docMeta.status !== 'CANCELLED') {
+        pendingSalesProfit = decimal.add(pendingSalesProfit, gpLine, 2);
+      } else if (!docMeta || docMeta.status !== 'CANCELLED') {
+        paidSalesProfit = decimal.add(paidSalesProfit, gpLine, 2);
+      }
 
       prodEntry.sold_qty = decimal.add(prodEntry.sold_qty, qtyStr, 3);
       prodEntry.revenue_excl_gst = decimal.add(prodEntry.revenue_excl_gst, revLine, 2);
@@ -343,6 +375,12 @@ async function getBatchDashboardReport({ canViewFinancials = true } = {}) {
       revenue_excl_gst: totalRevenueExclGst,
       cogs: totalCogs,
       gross_sales_profit: grossSalesProfit,
+      paid_sales_profit: paidSalesProfit,
+      pending_sales_profit: pendingSalesProfit,
+      paid_billed_total: paidBilledTotal,
+      pending_billed_total: pendingBilledTotal,
+      paid_invoices_count: paidInvoicesCount,
+      pending_invoices_count: pendingInvoicesCount,
       total_losses: totalLosses,
       net_gross_profit: netGrossProfit,
       margin_pct: overallMarginPct,
